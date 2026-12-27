@@ -25,11 +25,12 @@ export function createTelegramClient(token) {
         callback_query_id: callbackQueryId,
         ...(text ? { text, show_alert: showAlert } : {}),
       }),
-    banChatMember: (chatId, userId) =>
+    banChatMember: (chatId, userId, untilDate) =>
       call("banChatMember", {
         chat_id: chatId,
         user_id: userId,
         revoke_messages: false,
+        ...(untilDate ? { until_date: untilDate } : {}),
       }),
     deleteMessage: (chatId, messageId) =>
       call("deleteMessage", { chat_id: chatId, message_id: messageId }),
@@ -38,6 +39,13 @@ export function createTelegramClient(token) {
         chat_id: chatId,
         message_id: messageId,
         reply_markup: replyMarkup,
+      }),
+    editMessageText: (chatId, messageId, text, replyMarkup) =>
+      call("editMessageText", {
+        chat_id: chatId,
+        message_id: messageId,
+        text,
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       }),
     getChatMember: (chatId, userId) =>
       call("getChatMember", { chat_id: chatId, user_id: userId }),

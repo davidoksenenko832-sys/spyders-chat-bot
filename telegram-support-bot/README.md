@@ -11,23 +11,26 @@ Moderation requires the bot to be a Telegram administrator. Each operator must b
 - Administrator-authored custom command descriptions and responses remain unchanged and are not automatically translated.
 - `/panel` and inline menus with configurable quick buttons and command shortcuts.
 - `/games` and `/roulette` for a no-stakes number wheel; the game runs in this bot and needs no other bot.
+- `/mafia` starts a group Mafia lobby for 5–20 players, with private roles/actions, voting, and persistent session state. Every player must open the bot privately with `/start` before the host starts the game; `/mafia end` lets the host finish it.
 - Tickets sent to the configured Telegram admin IDs.
 - Admin replies to the ticket message are delivered to the ticket requester.
 - `/ban <user_id>`, `/unban <user_id>`, `/mute <user_id> <minutes>`, `/delete` (as a reply), and `/user <user_id>` in the configured group.
 - `/modpanel` opens an inline moderation console; selected actions still require typed input and a separate confirmation.
 - Ban, unban, mute, and delete ask the initiating moderator to confirm; permissions are rechecked when confirmed.
-- `/warn`, `/warnings`, and `/unwarn` provide a warning system. The third warning automatically mutes the user for 10 minutes.
-- The configured group sends a welcome message to new members and the bot deletes messages that exceed a five-message-per-10-second flood threshold.
-- Duplicate text in the configured group is flagged and deduplicated for 30 days.
+- `/warn`, `/warnings`, and `/unwarn` provide a warning system. `AUTO_MUTE_ENABLED=true` optionally mutes on the third warning for 10 minutes.
+- `WELCOME_ENABLED=true` enables new-member greetings. `FLOOD_PROTECTION_ENABLED=true` enables deletion of messages exceeding five per 10 seconds.
+- Optional flood auto-ban: when enabled, repeated flood incidents can trigger a temporary ban. It is disabled by default, applies only in the configured group, skips allowlisted operators and Telegram group admins, and requires the bot's live ban permission. It uses no AI decisions. Configure `AUTO_BAN_ENABLED=true`, `AUTO_BAN_STRIKES` (2–10 incidents; default 3), and `AUTO_BAN_DURATION_MINUTES` (1–10080; default 1440). Each user's incident count has a 10-minute cooldown and a 24-hour window; `/clear floods` clears tracked incidents.
+- `DUPLICATE_DETECTION_ENABLED=true` optionally flags repeated text in the configured group and stores deduplication fingerprints for up to 30 days.
 - `/sources` lists the MIT-compatible open-source projects whose behavior and architecture inform this implementation. GPL projects are not copied directly.
-- New configured-group members can receive a built-in arithmetic CAPTCHA. Set `CAPTCHA_ENABLED=false` to disable it or `CAPTCHA_TTL_SECONDS` from 30 to 3600 to change the deadline.
-- `/dashboard` gives allowlisted operators an inline private-chat view of dedupe counts, warning records, and Gemini budget usage.
+- `CAPTCHA_ENABLED=true` optionally enables an arithmetic CAPTCHA for new configured-group members. It is disabled by default; set `CAPTCHA_TTL_SECONDS` from 30 to 3600 to change the deadline.
+- `/dashboard` gives allowlisted operators an inline private-chat view of dedupe counts, warning records, flood strikes, and Gemini budget usage.
 - `/tickets` lists saved support requests. Operators can assign a ticket to themselves or mark it resolved from inline buttons.
-- `/status`, `/budget`, and `/clear` expose persistent dedupe, warning, and Gemini-budget state to allowlisted administrators.
+- `/status`, `/budget`, and `/clear` expose persistent dedupe, warning, game, flood-strike, and Gemini-budget state to allowlisted administrators.
 - `/privacy` explains provider routing, support-ticket handling, and moderation logs to users.
 - Per-process limit of five combined AI requests and support tickets per Telegram user per minute to reduce spam and accidental provider-cost spikes. The limit resets on restart and is not shared across multiple server instances.
 - Optional authenticated integration API for submitting support requests from other services; it has no moderation or arbitrary-command endpoint.
 - Public moderation action announcements in the group and structured server logs; no external profile scraping.
+- Automated group actions are disabled by default. Enable only the needed features with `WELCOME_ENABLED`, `CAPTCHA_ENABLED`, `FLOOD_PROTECTION_ENABLED`, `DUPLICATE_DETECTION_ENABLED`, `AUTO_MUTE_ENABLED`, and `AUTO_BAN_ENABLED`; set each explicitly to `true`. AI message classification never performs bans or mutes.
 - Publicly editable welcome text, menu labels, and up to 50 static custom commands in `settings.json`.
 - Gemini and optional Gradio-compatible Hugging Face Space providers.
 - Webhook secret verification and a health endpoint for Cloud Run.
@@ -63,6 +66,8 @@ The bot itself runs on Node.js and has no npm dependencies to install. On startu
 
 The moderation panel is a fixed list of Telegram bot commands, not a shell. It does not execute arbitrary terminal input, fetch dossiers from open APIs, or correlate users across external services. `/user` only shows Telegram profile fields and membership status returned by Telegram for that group.
 
+The Mafia game engine is adapted from the MIT-licensed [Party Helper](https://github.com/KROWIEL/party-helper-bot); attribution and license text are in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md). Game roles and action prompts are sent only in private chats. Telegram bots cannot start a private conversation, so players need to open the bot and send `/start` before the host starts a game.
+
 Edit `settings.json` to customize the welcome text, menu labels, and public response commands. A custom command has a lowercase `name`, a short `description`, and a plain-text `response`; set `buttonLabel` to bind it to a home-menu button (up to 8 buttons). Users can discover commands with `/commands` and see them in Telegram's command menu. These are static responses, not executable scripts. Restart the service after editing. Successful moderation actions are announced in the configured group with the moderator and affected Telegram ID so members can see what happened. Telegram shows moderation commands only in the configured group. `/privacy` describes what the service sends to AI providers, configured support admins, and operational logs.
 
 ## Integration API
@@ -96,7 +101,7 @@ The public OpenAPI 3.1 specification is available at `GET /api/v1/openapi.json`,
 Create a Render Web Service from this repository using the Node Dockerfile. Set `BOT_TOKEN`, `ADMIN_IDS`, `MODERATION_CHAT_ID`, and either `GEMINI_API_KEY` or `HF_SPACE_API_URL`. Set `RENDER_EXTERNAL_URL` to the service HTTPS URL (for example `https://your-service.onrender.com`) and Render will derive `https://your-service.onrender.com/telegram/webhook`.
 Keep `FREE_MODE=true` and `GEMINI_DAILY_CAP` bounded to avoid unexpected paid usage. Telegram Bot API and the free AI/provider tiers remain sufficient for a small community bot; optional integrations stay off unless credentials are configured.
 
-Without an external or webhook URL, the bot starts a Telegram polling loop instead of a webhook. The free plan can sleep when idle, so polling or webhook restarts may miss updates briefly until the service becomes active again. State in `state.json` is ephemeral on ephemeral Render disks; use a persistent disk or external database for production warning history.
+Without an external or webhook URL, the bot starts a Telegram polling loop instead of a webhook. The free plan can sleep when idle, so polling or webhook restarts may miss updates briefly until the service becomes active again. State in `state.json` is ephemeral on ephemeral Render disks; use a persistent disk or external database for production warning history, flood strikes, and active games.
 
 ## Deploy to Google Cloud Run
 

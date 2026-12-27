@@ -53,6 +53,62 @@ test("state store persists ticket status and assignee", () => {
   }
 });
 
+test("state store persists Mafia sessions and can clear them", () => {
+  const directory = mkdtempSync(join(tmpdir(), "spyders-mafia-"));
+  const path = join(directory, "state.json");
+
+  try {
+    const state = createStateStore(path);
+    const game = { chatId: -100123, state: { phase: { kind: "lobby" } } };
+    state.createMafiaGame(-100123, game);
+    game.state.phase.kind = "night";
+
+    const reloaded = createStateStore(path);
+    assert.deepEqual(reloaded.getMafiaGame(-100123), {
+      chatId: -100123,
+      state: { phase: { kind: "lobby" } },
+    });
+    assert.equal(reloaded.snapshot().mafiaGames, 1);
+    assert.equal(reloaded.saveMafiaGame(-100123, game), true);
+    reloaded.clear("games");
+    assert.equal(reloaded.getMafiaGame(-100123), null);
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+});
+
+test("state store tracks and cools down repeated flood incidents", () => {
+  const directory = mkdtempSync(join(tmpdir(), "spyders-floods-"));
+  const path = join(directory, "state.json");
+
+  try {
+    const state = createStateStore(path);
+    assert.deepEqual(state.recordFloodIncident(-100123, 333, 1_000), {
+      count: 1,
+      recorded: true,
+    });
+    assert.deepEqual(state.recordFloodIncident(-100123, 333, 60_000), {
+      count: 1,
+      recorded: false,
+    });
+    assert.deepEqual(state.recordFloodIncident(-100123, 333, 11 * 60_000), {
+      count: 2,
+      recorded: true,
+    });
+
+    const reloaded = createStateStore(path);
+    assert.equal(reloaded.snapshot().floodStrikeUsers, 1);
+    assert.deepEqual(reloaded.recordFloodIncident(-100123, 333, 25 * 60 * 60_000), {
+      count: 1,
+      recorded: true,
+    });
+    reloaded.clear("floods");
+    assert.equal(reloaded.snapshot().floodStrikeUsers, 0);
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+});
+
 test("state store persists warnings and normalized duplicate text", () => {
   const directory = mkdtempSync(join(tmpdir(), "spyders-state-"));
   const path = join(directory, "state.json");

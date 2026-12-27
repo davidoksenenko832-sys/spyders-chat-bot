@@ -15,12 +15,155 @@ import { loadConfig, parseAdminIds } from "../src/config.js";
 import { localeFor } from "../src/i18n.js";
 import { getSourceCatalogSummary, SOURCE_CATALOG } from "../src/source-catalog.js";
 
+function createMafiaHarness(failPrivateChatId = null) {
+  const sent = [];
+  const edits = [];
+  const games = new Map();
+  let updateId = 7000;
+  const stateStore = {
+    getMafiaGame: (chatId) => structuredClone(games.get(String(chatId)) ?? null),
+    createMafiaGame: (chatId, game) => games.set(String(chatId), structuredClone(game)),
+    saveMafiaGame: (chatId, game) => {
+      games.set(String(chatId), structuredClone(game));
+      return true;
+    },
+  };
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    editMessageText: async (...args) => edits.push(args),
+    sendMessage: async (chatId, text, replyMarkup) => {
+      if (chatId === failPrivateChatId) throw new Error("Bot cannot message this user");
+      sent.push({ chatId, text, replyMarkup });
+      return { message_id: 100 };
+    },
+  };
+  const handleUpdate = createUpdateHandler(
+    telegram,
+    {},
+    { moderationChatId: "-100999", stateStore },
+  );
+  function actionData(action, target, chatId = -100123) {
+    const gameId = games.get(String(chatId))?.gameId;
+    return `mafia:${chatId}:${gameId}:${action}${target === undefined ? "" : `:${target}`}`;
+  }
+  async function callback(userId, data, chat = { id: -100123, type: "supergroup" }) {
+    updateId += 1;
+    await handleUpdate({
+      update_id: updateId,
+      callback_query: {
+        id: `mafia-${updateId}`,
+        data,
+        from: { id: userId },
+        message: { chat, message_id: 100 },
+      },
+    });
+  }
+  return { actionData, callback, edits, games, handleUpdate, sent };
+}
+
 test("ticket queue exposes start and resolve actions", () => {
   const keyboard = ticketKeyboard("ABCD1234", "new");
   const actions = keyboard.inline_keyboard.flat().map((button) => button.callback_data);
   assert.ok(actions.includes("ticket:start:ABCD1234"));
   assert.ok(actions.includes("ticket:resolve:ABCD1234"));
   assert.ok(actions.includes("ticket:list"));
+});
+
+test("Mafia lobby starts only after all players can receive private messages", async () => {
+  const harness = createMafiaHarness();
+  const chatId = -100123;
+  await harness.handleUpdate({
+    update_id: 7000,
+    message: {
+      chat: { id: chatId, type: "supergroup" },
+      from: { id: 1 },
+      text: "/mafia",
+    },
+  });
+  await harness.callback(6, harness.actionData("join", undefined, chatId), { id: 6, type: "private" });
+  assert.equal(harness.games.get(String(chatId)).state.players.length, 1);
+  for (const userId of [2, 3, 4, 5]) {
+    await harness.callback(userId, harness.actionData("join", undefined, chatId));
+  }
+
+  const lobby = harness.games.get(String(chatId));
+  assert.equal(lobby.state.players.length, 5);
+  await harness.callback(1, harness.actionData("start", undefined, chatId));
+
+  const game = harness.games.get(String(chatId));
+  assert.equal(game.state.phase.kind, "night");
+  assert.equal(
+    harness.sent.filter((message) => message.chatId === chatId).length,
+    1,
+  );
+  assert.equal(
+    harness.sent.filter((message) => [1, 2, 3, 4, 5].includes(message.chatId)).length,
+    10,
+  );
+  const publicTexts = [
+    ...harness.sent.filter((message) => message.chatId === chatId).map((message) => message.text),
+    ...harness.edits.filter(([editedChatId]) => editedChatId === chatId).map(([, , text]) => text),
+  ];
+  assert.ok(publicTexts.every((text) => !/\b(?:дон|шериф|доктор)\b|Роли:/i.test(text)));
+});
+
+test("Mafia does not probe private chats before the minimum player count is met", async () => {
+  const harness = createMafiaHarness();
+  const chatId = -100123;
+  await harness.handleUpdate({
+    update_id: 7050,
+    message: {
+      chat: { id: chatId, type: "supergroup" },
+      from: { id: 1 },
+      text: "/mafia",
+    },
+  });
+  await harness.callback(1, harness.actionData("start", undefined, chatId));
+  assert.equal(harness.sent.some((message) => message.chatId === 1), false);
+  assert.equal(harness.games.get(String(chatId)).state.phase.kind, "lobby");
+});
+
+test("Mafia refuses to deal roles when a player has not opened the bot privately", async () => {
+  const harness = createMafiaHarness(5);
+  const chatId = -100123;
+  await harness.handleUpdate({
+    update_id: 7100,
+    message: {
+      chat: { id: chatId, type: "supergroup" },
+      from: { id: 1 },
+      text: "/mafia",
+    },
+  });
+  for (const userId of [2, 3, 4, 5]) {
+    await harness.callback(userId, harness.actionData("join", undefined, chatId));
+  }
+  await harness.callback(1, harness.actionData("start", undefined, chatId));
+
+  assert.equal(harness.games.get(String(chatId)).state.phase.kind, "lobby");
+  assert.ok(harness.sent.some((message) =>
+    message.chatId === chatId && message.text.includes("игра не началась"),
+  ));
+  assert.ok(harness.sent.every((message) => !message.text.startsWith("Ваша роль:")));
+});
+
+test("callbacks from a previous Mafia session cannot affect a new lobby", async () => {
+  const harness = createMafiaHarness();
+  const chatId = -100123;
+  const createLobby = (updateId) => harness.handleUpdate({
+    update_id: updateId,
+    message: {
+      chat: { id: chatId, type: "supergroup" },
+      from: { id: 1 },
+      text: "/mafia",
+    },
+  });
+  await createLobby(7200);
+  const previousGameId = harness.games.get(String(chatId)).gameId;
+  await harness.callback(1, harness.actionData("end", undefined, chatId));
+  await createLobby(7201);
+
+  await harness.callback(2, `mafia:${chatId}:${previousGameId}:join`);
+  assert.equal(harness.games.get(String(chatId)).state.players.length, 1);
 });
 
 test("operator dashboard renders state and inline actions", () => {
@@ -100,6 +243,99 @@ test("new members are restricted and can pass the built-in CAPTCHA", async () =>
   assert.equal(restrictions.length, 2);
   assert.equal(restrictions[1][2].can_send_messages, true);
   assert.equal(restrictions[1][3], 0);
+});
+
+test("flood auto-ban is temporary, requires repeated strikes, and checks Telegram rights", async () => {
+  const sent = [];
+  const bans = [];
+  const deleted = [];
+  const cleared = [];
+  let strikes = 1;
+  const telegram = {
+    banChatMember: async (...args) => bans.push(args),
+    deleteMessage: async (...args) => deleted.push(args),
+    getChatMember: async (_chatId, userId) => userId === 999
+      ? { status: "administrator", can_restrict_members: true }
+      : { status: "member" },
+    sendMessage: async (chatId, text) => sent.push({ chatId, text }),
+  };
+  const config = {
+    adminIds: new Set(["111"]),
+    autoBanEnabled: true,
+    autoBanStrikes: 2,
+    autoBanDurationMinutes: 60,
+    botUserId: 999,
+    floodProtectionEnabled: true,
+    moderationChatId: "-100888",
+    stateStore: {
+      recordFloodIncident: () => ({ count: ++strikes, recorded: true }),
+      clearFloodIncidents: (...args) => cleared.push(args),
+    },
+  };
+  const handleUpdate = createUpdateHandler(telegram, {}, config);
+
+  for (let index = 1; index <= 6; index += 1) {
+    await handleUpdate({
+      update_id: 53000 + index,
+      message: {
+        chat: { id: -100888, type: "supergroup" },
+        from: { id: 333, is_bot: false },
+        message_id: index,
+        text: "/noise",
+      },
+    });
+  }
+
+  assert.deepEqual(deleted, [[-100888, 6]]);
+  assert.equal(bans.length, 1);
+  assert.deepEqual(bans[0].slice(0, 2), [-100888, 333]);
+  assert.ok(bans[0][2] > Math.floor(Date.now() / 1000));
+  assert.deepEqual(cleared, [[-100888, 333]]);
+  assert.ok(sent.some((entry) => entry.text.includes("заблокирован на 60 мин.")));
+});
+
+test("group welcome, CAPTCHA, flood, duplicate, and auto-ban actions are opt-in", async () => {
+  const sent = [];
+  const deleted = [];
+  let duplicateChecks = 0;
+  const telegram = {
+    deleteMessage: async (...args) => deleted.push(args),
+    sendMessage: async (...args) => sent.push(args),
+  };
+  const handleUpdate = createUpdateHandler(telegram, {}, {
+    adminIds: new Set(),
+    moderationChatId: "-100887",
+    stateStore: {
+      recordText: () => {
+        duplicateChecks += 1;
+        return { duplicate: false };
+      },
+    },
+  });
+
+  await handleUpdate({
+    update_id: 52900,
+    message: {
+      chat: { id: -100887, type: "supergroup" },
+      from: { id: 222 },
+      new_chat_members: [{ id: 333, first_name: "New member" }],
+    },
+  });
+  for (let index = 1; index <= 6; index += 1) {
+    await handleUpdate({
+      update_id: 52900 + index,
+      message: {
+        chat: { id: -100887, type: "supergroup" },
+        from: { id: 444 },
+        message_id: index,
+        text: "repeated text",
+      },
+    });
+  }
+
+  assert.deepEqual(sent, []);
+  assert.deepEqual(deleted, []);
+  assert.equal(duplicateChecks, 0);
 });
 
 test("admin allowlist compares Telegram ids as strings", () => {
@@ -479,8 +715,10 @@ test("Telegram command menus separate private and group moderation commands", ()
   assert.ok(menus.private.some((command) => command.command === "rules"));
   assert.ok(menus.group.some((command) => command.command === "rules"));
   assert.ok(menus.group.some((command) => command.command === "ban"));
+  assert.ok(menus.group.some((command) => command.command === "mafia"));
   assert.ok(menus.group.some((command) => command.command === "warn"));
   assert.equal(menus.private.some((command) => command.command === "ban"), false);
+  assert.equal(menus.private.some((command) => command.command === "mafia"), false);
   const spanishMenus = getCommandMenus({ customCommands: [] }, "es");
   assert.match(spanishMenus.private.find((command) => command.command === "start").description, /¡Hola!/);
 });
@@ -570,6 +808,7 @@ test("warnings accumulate and the third warning applies a timed mute", async () 
   const config = {
     adminIds: new Set(["111"]),
     botUserId: 999,
+    autoMuteEnabled: true,
     customCommands: [],
     moderationChatId: "-100123",
   };
@@ -599,6 +838,45 @@ test("warnings accumulate and the third warning applies a timed mute", async () 
     },
   });
   assert.match(sent.at(-1).text, /0 предупреждений/);
+});
+
+test("third warning does not automatically mute while auto-mute is disabled", async () => {
+  const sent = [];
+  const restrictions = [];
+  let warnings = 0;
+  const telegram = {
+    getChatMember: async (_chatId, userId) => userId === 111 || userId === 999
+      ? { status: "administrator", can_restrict_members: true }
+      : { status: "member", user: { id: userId } },
+    restrictChatMember: async (...args) => restrictions.push(args),
+    sendMessage: async (chatId, text) => sent.push({ chatId, text }),
+  };
+  const handleUpdate = createUpdateHandler(telegram, {}, {
+    adminIds: new Set(["111"]),
+    botUserId: 999,
+    autoMuteEnabled: false,
+    customCommands: [],
+    moderationChatId: "-100124",
+    stateStore: {
+      getWarnings: () => warnings,
+      setWarnings: (_chatId, _userId, count) => { warnings = count; },
+    },
+  });
+
+  for (let index = 1; index <= 3; index += 1) {
+    await handleUpdate({
+      update_id: 79 + index,
+      message: {
+        chat: { id: -100124, type: "supergroup" },
+        from: { id: 111 },
+        text: `/warn 333 reason ${index}`,
+      },
+    });
+  }
+
+  assert.equal(warnings, 3);
+  assert.equal(restrictions.length, 0);
+  assert.match(sent.at(-1).text, /авто-мут выключен/);
 });
 
 test("privacy command discloses configured AI routing and data handling", async () => {
@@ -687,8 +965,33 @@ test("configuration requires an HTTPS webhook endpoint and an AI provider", () =
 
   assert.equal(loadConfig(base).port, 8080);
   assert.equal(loadConfig(base).freeMode, true);
-  assert.equal(loadConfig(base).captchaEnabled, true);
+  assert.equal(loadConfig(base).captchaEnabled, false);
   assert.equal(loadConfig(base).captchaTtlSeconds, 300);
+  assert.equal(loadConfig(base).welcomeEnabled, false);
+  assert.equal(loadConfig(base).floodProtectionEnabled, false);
+  assert.equal(loadConfig(base).duplicateDetectionEnabled, false);
+  assert.equal(loadConfig(base).autoMuteEnabled, false);
+  assert.equal(loadConfig(base).autoBanEnabled, false);
+  assert.equal(loadConfig(base).autoBanStrikes, 3);
+  assert.equal(loadConfig(base).autoBanDurationMinutes, 1440);
+  assert.equal(loadConfig({ ...base, AUTO_BAN_ENABLED: "true" }).autoBanEnabled, true);
+  assert.equal(loadConfig({ ...base, CAPTCHA_ENABLED: "true" }).captchaEnabled, true);
+  assert.equal(loadConfig({ ...base, FLOOD_PROTECTION_ENABLED: "true" }).floodProtectionEnabled, true);
+  assert.equal(loadConfig({ ...base, DUPLICATE_DETECTION_ENABLED: "true" }).duplicateDetectionEnabled, true);
+  assert.equal(loadConfig({ ...base, AUTO_MUTE_ENABLED: "true" }).autoMuteEnabled, true);
+  assert.equal(loadConfig({ ...base, WELCOME_ENABLED: "true" }).welcomeEnabled, true);
+  assert.throws(
+    () => loadConfig({ ...base, AUTO_BAN_STRIKES: "1" }),
+    /AUTO_BAN_STRIKES must be an integer between 2 and 10/,
+  );
+  assert.throws(
+    () => loadConfig({ ...base, AUTO_BAN_DURATION_MINUTES: "10081" }),
+    /AUTO_BAN_DURATION_MINUTES must be between 1 and 10080/,
+  );
+  assert.throws(
+    () => loadConfig({ ...base, AUTO_BAN_ENABLED: "yes" }),
+    /AUTO_BAN_ENABLED must be true or false/,
+  );
   assert.equal(loadConfig(base).integrationApiToken, null);
   const integrationToken = "a".repeat(32);
   assert.equal(

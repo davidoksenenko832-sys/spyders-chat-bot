@@ -49,3 +49,25 @@ test("Telegram polling requests updates and can delete a webhook", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Telegram ban requests support temporary bans without changing permanent bans", async () => {
+  const originalFetch = globalThis.fetch;
+  const payloads = [];
+  globalThis.fetch = async (_url, options) => {
+    payloads.push(JSON.parse(options.body));
+    return new Response(JSON.stringify({ ok: true, result: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const telegram = createTelegramClient("test-token");
+    await telegram.banChatMember(-100123, 333, 1_800_000_000);
+    await telegram.banChatMember(-100123, 444);
+    assert.equal(payloads[0].until_date, 1_800_000_000);
+    assert.equal(Object.hasOwn(payloads[1], "until_date"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

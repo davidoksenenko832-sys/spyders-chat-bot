@@ -105,3 +105,68 @@ test("AI safety classification uses Hugging Face when Gemini's daily budget is e
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Hugging Face Gradio reads the completed SSE event, not the trailing close event", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  globalThis.fetch = async () => {
+    requestCount += 1;
+    if (requestCount === 1) {
+      return new Response(JSON.stringify({ event_id: "event-123" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(
+      [
+        "event: generating",
+        "data: null",
+        "",
+        'event: complete\ndata: ["Final Gradio answer"]',
+        "",
+        "event: close",
+        "data: null",
+        "",
+      ].join("\n"),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+  };
+
+  try {
+    const ai = createAiService({
+      hfSpaceApiUrl: "https://example.com/gradio_api/call/predict",
+    });
+    const result = await ai.ask("hello", "hf");
+    assert.deepEqual(result, {
+      provider: "Hugging Face Space",
+      text: "Final Gradio answer",
+    });
+    assert.equal(requestCount, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Hugging Face Gradio stream errors are not reported as successful text", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  globalThis.fetch = async () => {
+    requestCount += 1;
+    if (requestCount === 1) {
+      return new Response(JSON.stringify({ event_id: "event-456" }), { status: 200 });
+    }
+    return new Response(
+      "event: error\ndata: inference failed\n\nevent: close\ndata: null\n\n",
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+  };
+
+  try {
+    const ai = createAiService({
+      hfSpaceApiUrl: "https://example.com/gradio_api/call/predict",
+    });
+    await assert.rejects(ai.ask("hello", "hf"), /returned a stream error/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

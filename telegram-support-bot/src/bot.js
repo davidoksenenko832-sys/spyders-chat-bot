@@ -1,6 +1,13 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { localeFor, translate } from "./i18n.js";
 import { getSourceCatalogSummary } from "./source-catalog.js";
+import {
+  applyMafia,
+  MafiaRuleError,
+  mafiaView,
+  newMafiaGame,
+  pendingNight,
+} from "./mafia.js";
 
 const MAX_PROMPT_LENGTH = 3000;
 const MAX_REPORT_LENGTH = 2500;
@@ -14,6 +21,7 @@ const requestAttempts = new Map();
 const warningCounts = new Map();
 const recentMessages = new Map();
 const pendingCaptchas = new Map();
+const mafiaUpdateQueues = new Map();
 const RED_ROULETTE_NUMBERS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
 
 function allowUserRequest(userId) {
@@ -295,6 +303,7 @@ function formatCommandList(config, chatType, locale) {
         ["/warn <user_id> [reason]", "выдать предупреждение"],
         ["/warnings <user_id>", "показать предупреждения"],
         ["/unwarn <user_id>", "снять одно предупреждение"],
+        ["/mafia", "создать игру «Мафия» в группе"],
         ...(config.irisBotId ? [["/irischeck <user_id>", translate(locale, "groupIris")]] : []),
         ["/games", translate(locale, "gamesPrompt")],
       ];
@@ -326,6 +335,8 @@ export function formatDashboard(config) {
     `• Повторяющиеся тексты: ${snapshot.dedupeKeys}`,
     `• Активные записи предупреждений: ${snapshot.warnings}`,
     `• Заявки в очереди: ${snapshot.tickets ?? 0}`,
+    `• Сессии «Мафия»: ${snapshot.mafiaGames ?? 0}`,
+    `• Пользователи с отметками флуда: ${snapshot.floodStrikeUsers ?? 0}`,
     `• Gemini за ${snapshot.budgetDate}: ${snapshot.usedToday}/${config.geminiDailyCap ?? 100}`,
   ].join("\n");
 }
@@ -383,6 +394,7 @@ export function getCommandMenus(config, locale = "en") {
       ...(config.irisBotId ? [{ command: "irischeck", description: translate(locale, "groupIris") }] : []),
       { command: "delete", description: translate(locale, "groupDelete") },
       { command: "user", description: translate(locale, "groupUser") },
+      { command: "mafia", description: "Начать игру «Мафия» в группе" },
       { command: "commands", description: translate(locale, "commandsTitle") },
       { command: "privacy", description: translate(locale, "privacyButton") },
       { command: "games", description: translate(locale, "gamesButton") },
@@ -443,6 +455,59 @@ function warningKey(chatId, userId) {
   return `${chatId}:${userId}`;
 }
 
+async function handleFloodAutoBan(telegram, message, config) {
+  if (
+    !config.autoBanEnabled ||
+    !message.from ||
+    config.adminIds?.has(String(message.from.id))
+  ) return;
+
+  const stateStore = config.stateStore;
+  if (!stateStore?.recordFloodIncident || !stateStore.clearFloodIncidents) {
+    console.error("Flood auto-ban is enabled but persistent incident tracking is unavailable");
+    return;
+  }
+  const incident = stateStore.recordFloodIncident(message.chat.id, message.from.id);
+  if (!incident.recorded || incident.count < config.autoBanStrikes) return;
+
+  try {
+    const target = await telegram.getChatMember(message.chat.id, message.from.id);
+    if (target.status === "creator" || target.status === "administrator") {
+      stateStore.clearFloodIncidents(message.chat.id, message.from.id);
+      console.warn(`Flood auto-ban skipped for group administrator ${message.from.id}`);
+      return;
+    }
+    if (target.status !== "member" && !(target.status === "restricted" && target.is_member)) {
+      stateStore.clearFloodIncidents(message.chat.id, message.from.id);
+      return;
+    }
+
+    const botMember = await telegram.getChatMember(message.chat.id, config.botUserId);
+    if (!hasTelegramRight(botMember, "can_restrict_members")) {
+      console.error("Flood auto-ban reached its strike threshold, but the bot lacks ban permissions");
+      return;
+    }
+
+    const untilDate = Math.floor(Date.now() / 1000) + config.autoBanDurationMinutes * 60;
+    await telegram.banChatMember(message.chat.id, message.from.id, untilDate);
+    stateStore.clearFloodIncidents(message.chat.id, message.from.id);
+    console.log(JSON.stringify({
+      event: "moderation_action",
+      action: "flood_auto_ban",
+      chatId: message.chat.id,
+      targetId: message.from.id,
+      strikes: incident.count,
+      durationMinutes: config.autoBanDurationMinutes,
+    }));
+    await telegram.sendMessage(
+      message.chat.id,
+      `Автобан: пользователь ${message.from.id} заблокирован на ${config.autoBanDurationMinutes} мин. после ${incident.count} повторных эпизодов флуда.`,
+    );
+  } catch (error) {
+    console.error("Flood auto-ban failed:", error.message);
+  }
+}
+
 async function handleWelcomeAndFlood(telegram, message, config) {
   if (String(message.chat.id) !== config.moderationChatId) return;
 
@@ -451,10 +516,12 @@ async function handleWelcomeAndFlood(telegram, message, config) {
       if (member.is_bot) continue;
       const name = [member.first_name, member.last_name].filter(Boolean).join(" ") || "участник";
       if (!config.captchaEnabled) {
-        await telegram.sendMessage(
-          message.chat.id,
-          `Добро пожаловать, ${name}!\n${config.welcomeText ?? "Пожалуйста, соблюдайте правила группы."}`,
-        );
+        if (config.welcomeEnabled) {
+          await telegram.sendMessage(
+            message.chat.id,
+            `Добро пожаловать, ${name}!\n${config.welcomeText ?? "Пожалуйста, соблюдайте правила группы."}`,
+          );
+        }
         continue;
       }
 
@@ -509,31 +576,36 @@ async function handleWelcomeAndFlood(telegram, message, config) {
 
   if (!message.from || message.from.is_bot) return;
 
-  const key = `${message.chat.id}:${message.from.id}`;
-  const now = Date.now();
-  const timestamps = (recentMessages.get(key) ?? []).filter((timestamp) => now - timestamp < 10_000);
-  timestamps.push(now);
-  recentMessages.set(key, timestamps);
+  if (config.floodProtectionEnabled || config.autoBanEnabled) {
+    const key = `${message.chat.id}:${message.from.id}`;
+    const now = Date.now();
+    const timestamps = (recentMessages.get(key) ?? []).filter((timestamp) => now - timestamp < 10_000);
+    timestamps.push(now);
+    recentMessages.set(key, timestamps);
 
-  if (timestamps.length > 5) {
-    recentMessages.delete(key);
-    try {
-      await telegram.deleteMessage(message.chat.id, message.message_id);
-    } catch (error) {
-      console.warn("Anti-flood could not delete message:", error.message);
-    }
-  }
-
-  if (recentMessages.size > 10_000) {
-    for (const [trackedKey, trackedTimestamps] of recentMessages) {
-      if (!trackedTimestamps.some((timestamp) => now - timestamp < 10_000)) {
-        recentMessages.delete(trackedKey);
+    if (timestamps.length > 5) {
+      recentMessages.set(key, timestamps.slice(-5));
+      if (config.floodProtectionEnabled) {
+        try {
+          await telegram.deleteMessage(message.chat.id, message.message_id);
+        } catch (error) {
+          console.warn("Anti-flood could not delete message:", error.message);
+        }
       }
-      if (recentMessages.size <= 10_000) break;
+      if (config.autoBanEnabled) await handleFloodAutoBan(telegram, message, config);
+    }
+
+    if (recentMessages.size > 10_000) {
+      for (const [trackedKey, trackedTimestamps] of recentMessages) {
+        if (!trackedTimestamps.some((timestamp) => now - timestamp < 10_000)) {
+          recentMessages.delete(trackedKey);
+        }
+        if (recentMessages.size <= 10_000) break;
+      }
     }
   }
 
-  if (message.text && !message.text.startsWith("/")) {
+  if (config.duplicateDetectionEnabled && message.text && !message.text.startsWith("/")) {
     if (config.stateStore) {
       const duplicate = config.stateStore.recordText(message.text);
       if (duplicate.duplicate) {
@@ -808,7 +880,7 @@ async function handleModerationCommand(telegram, message, config, iris) {
     }
     const reason = parts.join(" ").trim();
     const reasonDetail = reason ? `Причина: ${reason}` : "Причина не указана";
-    if (nextCount >= 3) {
+    if (nextCount >= 3 && config.autoMuteEnabled) {
       const permissions = {
         can_send_messages: false,
         can_send_audios: false,
@@ -844,7 +916,7 @@ async function handleModerationCommand(telegram, message, config, iris) {
         "warn",
         message,
         targetId,
-        `${reasonDetail}; предупреждений: ${nextCount}/3`,
+        `${reasonDetail}; предупреждений: ${nextCount}/3${nextCount >= 3 ? "; авто-мут выключен" : ""}`,
       );
     }
     return true;
@@ -1044,7 +1116,7 @@ async function handleOperationalCommand(telegram, message, config) {
     const snapshot = state.snapshot();
     await telegram.sendMessage(
       message.chat.id,
-      `Состояние:\ndedupe: ${snapshot.dedupeKeys}\nпредупреждения: ${snapshot.warnings}\nбюджет UTC ${snapshot.budgetDate}: ${snapshot.usedToday}/${config.geminiDailyCap ?? 100}`,
+      `Состояние:\ndedupe: ${snapshot.dedupeKeys}\nпредупреждения: ${snapshot.warnings}\nзаявки: ${snapshot.tickets}\nсессии «Мафия»: ${snapshot.mafiaGames}\nпользователи с отметками флуда: ${snapshot.floodStrikeUsers}\nбюджет UTC ${snapshot.budgetDate}: ${snapshot.usedToday}/${config.geminiDailyCap ?? 100}`,
     );
     return true;
   }
@@ -1058,12 +1130,356 @@ async function handleOperationalCommand(telegram, message, config) {
   }
 
   const selection = (command[2] ?? "").trim().toLowerCase();
-  if (!["dedupe", "warnings", "tickets", "all"].includes(selection)) {
-    await telegram.sendMessage(message.chat.id, "Использование: /clear <dedupe|warnings|tickets|all>");
+  if (!["dedupe", "warnings", "tickets", "games", "floods", "all"].includes(selection)) {
+    await telegram.sendMessage(message.chat.id, "Использование: /clear <dedupe|warnings|tickets|games|floods|all>");
     return true;
   }
   state.clear(selection);
   await telegram.sendMessage(message.chat.id, `Очистка ${selection}: выполнено.`);
+  return true;
+}
+
+function mafiaKeyboard(game) {
+  const chatId = game.chatId;
+  const phase = game.state.phase;
+  if (phase.kind === "lobby") {
+    return {
+      inline_keyboard: [
+        [
+          { text: "Войти", callback_data: `mafia:${chatId}:${game.gameId}:join` },
+          { text: "Выйти", callback_data: `mafia:${chatId}:${game.gameId}:leave` },
+        ],
+        [{ text: "Начать", callback_data: `mafia:${chatId}:${game.gameId}:start` }],
+      ],
+    };
+  }
+  if (phase.kind === "finished") return { inline_keyboard: [] };
+  return {
+    inline_keyboard: [[
+      {
+        text: game.state.paused ? "Продолжить" : "Пауза",
+        callback_data: `mafia:${chatId}:${game.gameId}:${game.state.paused ? "resume" : "pause"}`,
+      },
+      { text: "Завершить", callback_data: `mafia:${chatId}:${game.gameId}:end` },
+    ]],
+  };
+}
+
+async function withMafiaLock(chatId, operation) {
+  const key = String(chatId);
+  const previous = mafiaUpdateQueues.get(key) ?? Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  mafiaUpdateQueues.set(key, current);
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (mafiaUpdateQueues.get(key) === current) mafiaUpdateQueues.delete(key);
+  }
+}
+
+function mafiaGroupText(game) {
+  const phase = game.state.phase;
+  const players = game.state.players
+    .map((player) => `${player.alive ? "🟢" : "⚫"} ${player.id}${player.id === game.hostId ? " (ведущий)" : ""}`)
+    .join("\n");
+  let status;
+  if (phase.kind === "lobby") {
+    status = `Лобби «Мафия»: ${game.state.players.length}/20. Нужно минимум 5 игроков.\n`;
+  } else if (phase.kind === "night") {
+    status = `Ночь ${phase.night}. Необходимых действий: ${game.state.phase.actions ? pendingNight(game.state) : 0}.\n`;
+  } else if (phase.kind === "day") {
+    status = `День ${phase.day}. Готовы: ${phase.ready.length}/${phase.needed}.\n`;
+  } else if (phase.kind === "vote") {
+    status = `Голосование ${phase.round === 2 ? "(переголосование)" : ""}. Проголосовали: ${Object.keys(phase.votes).length}.\n`;
+  } else if (phase.kind === "lastword") {
+    status = `Последнее слово игрока ${phase.playerId}.\n`;
+  } else {
+    status = phase.winner
+      ? `Игра окончена. Победила ${phase.winner === "town" ? "мирная команда" : "мафия"}.\n`
+      : "Игра завершена ведущим.\n";
+  }
+  const revealed = phase.kind === "finished"
+    ? `\n\nРоли:\n${game.state.players.map((player) => `${player.id}: ${player.role ?? "—"}`).join("\n")}`
+    : "";
+  return `${status}${game.state.paused ? "Игра на паузе.\n" : ""}\nИгроки:\n${players}${revealed}`;
+}
+
+function mafiaTaskMessage(game, playerId) {
+  const view = mafiaView(game.state, playerId);
+  const role = view.me?.role ?? "наблюдатель";
+  const phase = view.phase;
+  let text = `Ваша роль: ${role}.\n`;
+  if (view.paused) return { text: `${text}Игра на паузе. Дождитесь ведущего.` };
+  if (phase.kind === "night") {
+    const canAct = view.task.check || view.task.kill || view.task.heal;
+    text += canAct
+      ? `Ночь ${phase.night}. Выберите действие:`
+      : `Ночь ${phase.night}. Дождитесь рассвета.`;
+  }
+  else if (phase.kind === "day") text += `День ${phase.day}. Нажмите, когда готовы голосовать:`;
+  else if (phase.kind === "vote") text += "Выберите игрока для исключения или пропуск:";
+  else if (phase.kind === "lastword") text += "У вас последнее слово. Нажмите, когда закончите:";
+  else if (phase.kind === "finished") {
+    text += `Игра окончена. Победила ${phase.winner === "town" ? "мирная команда" : phase.winner === "mafia" ? "мафия" : "никто"}.`;
+  } else return null;
+
+  const rows = [];
+  const addTargets = (task, action, label) => {
+    if (!task) return;
+    for (let index = 0; index < task.targets.length; index += 3) {
+      rows.push(task.targets.slice(index, index + 3).map((id) => ({
+        text: `${label} ${id}${task.choice === id ? " ✓" : ""}`,
+        callback_data: `mafia:${game.chatId}:${game.gameId}:${action}:${id}`,
+      })));
+    }
+  };
+  addTargets(view.task.check, "check", "Проверить");
+  addTargets(view.task.kill, "kill", "Цель");
+  addTargets(view.task.heal, "heal", "Лечить");
+  addTargets(view.task.vote, "vote", "Голос");
+  if (view.task.vote?.targets.includes(0)) {
+    rows.push([{ text: "Пропустить", callback_data: `mafia:${game.chatId}:${game.gameId}:vote:0` }]);
+  }
+  if (view.task.ready === false) {
+    rows.push([{ text: "Я готов", callback_data: `mafia:${game.chatId}:${game.gameId}:ready` }]);
+  }
+  if (view.task.lastWord) {
+    rows.push([{ text: "Закончить последнее слово", callback_data: `mafia:${game.chatId}:${game.gameId}:done` }]);
+  }
+  return { text, replyMarkup: rows.length ? { inline_keyboard: rows } : undefined };
+}
+
+async function editMafiaGroup(telegram, game, previous) {
+  if (!game.messageId) return;
+  if (
+    previous &&
+    mafiaGroupText(previous) === mafiaGroupText(game) &&
+    JSON.stringify(mafiaKeyboard(previous)) === JSON.stringify(mafiaKeyboard(game))
+  ) return;
+  await telegram.editMessageText(
+    game.chatId,
+    game.messageId,
+    mafiaGroupText(game),
+    mafiaKeyboard(game),
+  );
+}
+
+async function sendMafiaTask(telegram, game, playerId) {
+  const task = mafiaTaskMessage(game, playerId);
+  if (task) await telegram.sendMessage(playerId, task.text, task.replyMarkup);
+}
+
+async function notifyMafiaPhase(telegram, game) {
+  const phase = game.state.phase;
+  if (phase.kind === "finished") {
+    const results = await Promise.allSettled(
+      game.state.players.map((player) => sendMafiaTask(telegram, game, player.id)),
+    );
+    const failed = results.filter((result) => result.status === "rejected").length;
+    if (failed) console.error(`Could not send Mafia result to ${failed} player(s) in chat ${game.chatId}`);
+    return;
+  }
+  if (phase.kind === "lastword") {
+    await sendMafiaTask(telegram, game, phase.playerId);
+    return;
+  }
+  const participants = game.state.players.filter((player) => player.alive);
+  const results = await Promise.allSettled(
+    participants.map(async (player) => {
+      const task = mafiaTaskMessage(game, player.id);
+      if (task?.replyMarkup) await telegram.sendMessage(player.id, task.text, task.replyMarkup);
+    }),
+  );
+  const failed = results.filter((result) => result.status === "rejected").length;
+  if (failed) {
+    console.error(`Could not send Mafia phase prompt to ${failed} player(s) in chat ${game.chatId}`);
+  }
+}
+
+async function startMafiaGame(telegram, game, stateStore) {
+  let started;
+  try {
+    started = applyMafia(game, game.hostId, { type: "start" });
+  } catch (error) {
+    if (error instanceof MafiaRuleError) {
+      await telegram.sendMessage(game.chatId, error.message);
+      return false;
+    }
+    throw error;
+  }
+
+  const preflight = await Promise.allSettled(
+    game.state.players.map((player) =>
+      telegram.sendMessage(player.id, "Проверка личных сообщений для игры «Мафия»."),
+    ),
+  );
+  if (preflight.some((result) => result.status === "rejected")) {
+    await telegram.sendMessage(
+      game.chatId,
+      "Не удалось написать одному или нескольким игрокам. Пусть каждый сначала откроет личный чат с ботом и нажмёт /start; игра не началась.",
+    );
+    return false;
+  }
+
+  const deliveries = await Promise.allSettled(
+    started.state.players.map((player) => sendMafiaTask(telegram, started, player.id)),
+  );
+  if (deliveries.some((result) => result.status === "rejected")) {
+    await Promise.allSettled(
+      started.state.players.map((player) =>
+        telegram.sendMessage(player.id, "Игра «Мафия» отменена: не удалось доставить роли всем игрокам."),
+      ),
+    );
+    await telegram.sendMessage(game.chatId, "Не удалось отправить все роли. Игра отменена; не используйте полученные роли.");
+    return false;
+  }
+  stateStore.saveMafiaGame(game.chatId, started);
+  await editMafiaGroup(telegram, started, game);
+  return true;
+}
+
+async function handleMafiaCommand(telegram, message, config) {
+  if (!/^\/mafia(?:@\w+)?(?:\s+[\s\S]*)?$/i.test(message.text?.trim() ?? "")) return false;
+  return withMafiaLock(message.chat.id, () =>
+    handleMafiaCommandLocked(telegram, message, config),
+  );
+}
+
+async function handleMafiaCommandLocked(telegram, message, config) {
+  const command = message.text?.trim().match(/^\/mafia(?:@\w+)?(?:\s+([\s\S]*))?$/i);
+  if (!command) return false;
+  if (!["group", "supergroup"].includes(message.chat.type)) {
+    await telegram.sendMessage(message.chat.id, "Создать игру «Мафия» можно в группе.");
+    return true;
+  }
+  const store = config.stateStore;
+  if (!store) {
+    await telegram.sendMessage(message.chat.id, "Постоянное хранилище игры недоступно.");
+    return true;
+  }
+  const argument = (command[1] ?? "").trim().toLowerCase();
+  let game = store.getMafiaGame(message.chat.id);
+  if (argument === "end") {
+    if (!game) {
+      await telegram.sendMessage(message.chat.id, "В этом чате нет активной игры.");
+      return true;
+    }
+    const previous = game;
+    try {
+      game = applyMafia(game, message.from.id, { type: "end" });
+    } catch (error) {
+      if (error instanceof MafiaRuleError) {
+        await telegram.sendMessage(message.chat.id, error.message);
+        return true;
+      }
+      throw error;
+    }
+    store.saveMafiaGame(message.chat.id, game);
+    await editMafiaGroup(telegram, game, previous);
+    return true;
+  }
+  if (game && game.state.phase.kind !== "finished") {
+    await telegram.sendMessage(message.chat.id, mafiaGroupText(game), mafiaKeyboard(game));
+    return true;
+  }
+  game = {
+    ...newMafiaGame(message.from.id),
+    chatId: message.chat.id,
+    gameId: randomUUID().slice(0, 8),
+  };
+  const sent = await telegram.sendMessage(message.chat.id, mafiaGroupText(game), mafiaKeyboard(game));
+  game.messageId = sent.message_id;
+  store.createMafiaGame(message.chat.id, game);
+  return true;
+}
+
+async function handleMafiaCallback(telegram, query, config) {
+  if (!query.data?.startsWith("mafia:")) return false;
+  const chatId = query.data.split(":")[1] ?? "invalid";
+  return withMafiaLock(chatId, () => handleMafiaCallbackLocked(telegram, query, config));
+}
+
+async function handleMafiaCallbackLocked(telegram, query, config) {
+  if (!query.data?.startsWith("mafia:")) return false;
+  const [, rawChatId, gameId, action, rawTarget] = query.data.split(":");
+  const chatId = Number(rawChatId);
+  const target = rawTarget === undefined ? undefined : Number(rawTarget);
+  const store = config.stateStore;
+  const game = Number.isSafeInteger(chatId) ? store?.getMafiaGame(chatId) : null;
+  if (!game) {
+    await telegram.answerCallbackQuery(query.id, "Игра не найдена или уже удалена.", true);
+    return true;
+  }
+  if (game.gameId !== gameId) {
+    await telegram.answerCallbackQuery(query.id, "Эта кнопка относится к предыдущей игре.", true);
+    return true;
+  }
+  const publicAction = ["join", "leave", "start", "pause", "resume", "end"].includes(action);
+  const callbackChat = query.message?.chat;
+  if (
+    !callbackChat ||
+    (publicAction
+      ? !["group", "supergroup"].includes(callbackChat.type) ||
+        String(callbackChat.id) !== String(chatId)
+      : callbackChat.type !== "private" || String(callbackChat.id) !== String(query.from.id))
+  ) {
+    await telegram.answerCallbackQuery(query.id, "Это игровое действие недоступно в этом чате.", true);
+    return true;
+  }
+  const actorId = query.from.id;
+  let updated;
+  try {
+    if (action === "start" && game.state.phase.kind === "lobby") {
+      if (actorId !== game.hostId) {
+        await telegram.answerCallbackQuery(query.id, "Начать игру может только ведущий.", true);
+        return true;
+      }
+      await telegram.answerCallbackQuery(query.id);
+      await startMafiaGame(telegram, game, store);
+      return true;
+    }
+    updated = applyMafia(
+      game,
+      actorId,
+      { type: action, ...(target === undefined ? {} : { target }) },
+    );
+  } catch (error) {
+    if (error instanceof MafiaRuleError) {
+      await telegram.answerCallbackQuery(query.id, error.message, true);
+      return true;
+    }
+    throw error;
+  }
+  store.saveMafiaGame(chatId, updated);
+  await telegram.answerCallbackQuery(query.id);
+  await editMafiaGroup(telegram, updated, game);
+
+  const privateQuery = query.message?.chat?.type === "private";
+  if (privateQuery) {
+    const task = mafiaTaskMessage(updated, actorId);
+    if (task) {
+      await telegram.editMessageText(
+        query.message.chat.id,
+        query.message.message_id,
+        task.text,
+        task.replyMarkup,
+      );
+    }
+  }
+  const priorPhase = JSON.stringify(game.state.phase);
+  const nextPhase = JSON.stringify(updated.state.phase);
+  if (
+    priorPhase !== nextPhase ||
+    game.state.paused !== updated.state.paused ||
+    updated.state.phase.kind === "finished"
+  ) {
+    await notifyMafiaPhase(telegram, updated);
+  }
   return true;
 }
 
@@ -1083,6 +1499,7 @@ async function handleMessage(telegram, ai, message, config, iris) {
       }
     }
     await handleWelcomeAndFlood(telegram, message, config);
+    if (await handleMafiaCommand(telegram, message, config)) return;
     if (await handleOperationalCommand(telegram, message, config)) return;
     if (await handlePendingModerationInput(telegram, message, config, iris)) return;
     if (!(await handleModerationCommand(telegram, message, config, iris))) {
@@ -1109,6 +1526,7 @@ async function handleMessage(telegram, ai, message, config, iris) {
     }
     return;
   }
+  if (await handleMafiaCommand(telegram, message, config)) return;
   if (await handleOperationalCommand(telegram, message, config)) return;
   if (await deliverTicketReply(telegram, message, config, locale)) return;
 
@@ -1339,6 +1757,10 @@ async function handleCaptchaCallback(telegram, query) {
 }
 
 async function handleCallback(telegram, query, config) {
+  if (query.data?.startsWith("mafia:")) {
+    await handleMafiaCallback(telegram, query, config);
+    return;
+  }
   if (query.data?.startsWith("ticket:")) {
     await handleTicketCallback(telegram, query, config);
     return;

@@ -46,6 +46,30 @@ async function responseJson(response, provider) {
   return response.json();
 }
 
+function extractGradioStreamText(stream) {
+  for (const block of stream.split(/\r?\n\r?\n/)) {
+    let event = "";
+    const data = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    if (!data.length) continue;
+    const value = data.join("\n");
+    if (event === "error") throw new Error("Hugging Face Space returned a stream error");
+    if (event !== "complete") continue;
+
+    try {
+      const text = extractText(JSON.parse(value));
+      if (text) return text;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      if (value) return value;
+    }
+  }
+  throw new Error("Hugging Face Space returned no completed result");
+}
+
 async function askGemini(config, prompt) {
   const url = new URL(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.geminiModel)}:generateContent`,
@@ -92,16 +116,7 @@ async function askHuggingFace(config, prompt) {
     if (!streamResponse.ok) {
       throw new Error(`Hugging Face Space result failed with status ${streamResponse.status}`);
     }
-    const stream = await streamResponse.text();
-    const dataLines = stream.split(/\r?\n/).filter((line) => line.startsWith("data:"));
-    const lastData = dataLines.at(-1)?.slice(5).trim();
-    if (!lastData) throw new Error("Hugging Face Space returned no result");
-    try {
-      return extractText(JSON.parse(lastData));
-    } catch (error) {
-      if (error instanceof SyntaxError) return lastData;
-      throw error;
-    }
+    return extractGradioStreamText(await streamResponse.text());
   }
 
   const text = extractText(payload);

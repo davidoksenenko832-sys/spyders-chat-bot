@@ -123,6 +123,14 @@ function required(env, name) {
   return value;
 }
 
+function booleanSetting(env, name, defaultValue = false) {
+  const value = (env[name] ?? String(defaultValue)).trim().toLowerCase();
+  if (value !== "true" && value !== "false") {
+    throw new Error(`${name} must be true or false`);
+  }
+  return value === "true";
+}
+
 function parseAdminIds(value) {
   const ids = value
     .split(",")
@@ -191,10 +199,27 @@ export function loadConfig(env = process.env, settings = loadSettings()) {
   if (!Number.isSafeInteger(geminiDailyCap) || geminiDailyCap < 0) {
     throw new Error("GEMINI_DAILY_CAP must be a non-negative integer");
   }
-  const captchaEnabled = (env.CAPTCHA_ENABLED ?? "true").trim().toLowerCase() !== "false";
+  const captchaEnabled = booleanSetting(env, "CAPTCHA_ENABLED");
   const captchaTtlSeconds = Number(env.CAPTCHA_TTL_SECONDS ?? "300");
   if (!Number.isSafeInteger(captchaTtlSeconds) || captchaTtlSeconds < 30 || captchaTtlSeconds > 3600) {
     throw new Error("CAPTCHA_TTL_SECONDS must be between 30 and 3600");
+  }
+  const welcomeEnabled = booleanSetting(env, "WELCOME_ENABLED");
+  const floodProtectionEnabled = booleanSetting(env, "FLOOD_PROTECTION_ENABLED");
+  const duplicateDetectionEnabled = booleanSetting(env, "DUPLICATE_DETECTION_ENABLED");
+  const autoMuteEnabled = booleanSetting(env, "AUTO_MUTE_ENABLED");
+  const autoBanEnabled = booleanSetting(env, "AUTO_BAN_ENABLED");
+  const autoBanStrikes = Number(env.AUTO_BAN_STRIKES ?? "3");
+  if (!Number.isSafeInteger(autoBanStrikes) || autoBanStrikes < 2 || autoBanStrikes > 10) {
+    throw new Error("AUTO_BAN_STRIKES must be an integer between 2 and 10");
+  }
+  const autoBanDurationMinutes = Number(env.AUTO_BAN_DURATION_MINUTES ?? "1440");
+  if (
+    !Number.isSafeInteger(autoBanDurationMinutes) ||
+    autoBanDurationMinutes < 1 ||
+    autoBanDurationMinutes > 10080
+  ) {
+    throw new Error("AUTO_BAN_DURATION_MINUTES must be between 1 and 10080");
   }
   if (!geminiApiKey && !hfSpaceApiUrl) {
     throw new Error("Configure GEMINI_API_KEY or HF_SPACE_API_URL to enable AI support");
@@ -220,6 +245,13 @@ export function loadConfig(env = process.env, settings = loadSettings()) {
     geminiDailyCap,
     captchaEnabled,
     captchaTtlSeconds,
+    welcomeEnabled,
+    floodProtectionEnabled,
+    duplicateDetectionEnabled,
+    autoMuteEnabled,
+    autoBanEnabled,
+    autoBanStrikes,
+    autoBanDurationMinutes,
     freeMode,
     geminiModel: env.GEMINI_MODEL?.trim() || "gemini-2.5-flash",
     hfSpaceApiUrl,
