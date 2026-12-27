@@ -1,0 +1,729 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  createCaptchaChallenge,
+  dashboardKeyboard,
+  formatDashboard,
+  ticketKeyboard,
+  createUpdateHandler,
+  getCommandMenus,
+  getTicketRequester,
+  isAdmin,
+  spinRoulette,
+} from "../src/bot.js";
+import { loadConfig, parseAdminIds } from "../src/config.js";
+import { localeFor } from "../src/i18n.js";
+import { getSourceCatalogSummary, SOURCE_CATALOG } from "../src/source-catalog.js";
+
+test("ticket queue exposes start and resolve actions", () => {
+  const keyboard = ticketKeyboard("ABCD1234", "new");
+  const actions = keyboard.inline_keyboard.flat().map((button) => button.callback_data);
+  assert.ok(actions.includes("ticket:start:ABCD1234"));
+  assert.ok(actions.includes("ticket:resolve:ABCD1234"));
+  assert.ok(actions.includes("ticket:list"));
+});
+
+test("operator dashboard renders state and inline actions", () => {
+  const text = formatDashboard({
+    geminiDailyCap: 100,
+    stateStore: {
+      snapshot: () => ({
+        dedupeKeys: 3,
+        warnings: 2,
+        budgetDate: "2026-12-26",
+        usedToday: 5,
+      }),
+    },
+  });
+  assert.match(text, /Панель оператора/);
+  assert.match(text, /Повторяющиеся тексты: 3/);
+  assert.match(text, /Gemini за 2026-12-26: 5\/100/);
+  assert.ok(dashboardKeyboard().inline_keyboard.flat().some((button) => button.callback_data === "dashboard:budget"));
+});
+
+test("built-in arithmetic CAPTCHA produces a valid four-choice challenge", () => {
+  for (let index = 0; index < 20; index += 1) {
+    const challenge = createCaptchaChallenge();
+    assert.match(challenge.question, /^\d+ \+ \d+ = \?$/);
+    assert.equal(challenge.choices.includes(challenge.answer), true);
+    assert.equal(new Set(challenge.choices).size, 4);
+  }
+});
+
+test("new members are restricted and can pass the built-in CAPTCHA", async () => {
+  const sent = [];
+  const restrictions = [];
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    editMessageReplyMarkup: async () => {},
+    restrictChatMember: async (...args) => restrictions.push(args),
+    sendMessage: async (chatId, text, replyMarkup) => sent.push({ chatId, text, replyMarkup }),
+  };
+  const config = {
+    adminIds: new Set(["111"]),
+    botUserId: 999,
+    captchaEnabled: true,
+    captchaTtlSeconds: 300,
+    moderationChatId: "-100123",
+    welcomeText: "Welcome",
+  };
+  const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config);
+
+  await handleUpdate({
+    update_id: 600,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 333, is_bot: false },
+      new_chat_members: [{ id: 333, first_name: "Новый", is_bot: false }],
+    },
+  });
+
+  assert.equal(restrictions.length, 1);
+  assert.equal(restrictions[0][1], 333);
+  assert.equal(restrictions[0][2].can_send_messages, false);
+  const captchaMessage = sent.find((entry) => entry.text.includes("Пройдите CAPTCHA"));
+  const choices = captchaMessage.replyMarkup.inline_keyboard.flat();
+  const question = captchaMessage.text.match(/<b>(\d+) \+ (\d+) = \?<\/b>/);
+  const answer = Number(question[1]) + Number(question[2]);
+  const correctButton = choices.find((button) => button.text === String(answer));
+
+  await handleUpdate({
+    update_id: 601,
+    callback_query: {
+      id: "captcha-pass",
+      data: correctButton.callback_data,
+      from: { id: 333 },
+      message: { chat: { id: -100123, type: "supergroup" }, message_id: 900 },
+    },
+  });
+
+  assert.equal(restrictions.length, 2);
+  assert.equal(restrictions[1][2].can_send_messages, true);
+  assert.equal(restrictions[1][3], 0);
+});
+
+test("admin allowlist compares Telegram ids as strings", () => {
+  assert.equal(isAdmin(12345, new Set(["12345"])), true);
+  assert.equal(isAdmin(12346, new Set(["12345"])), false);
+});
+
+test("ticket requester is extracted only from a ticket header", () => {
+  assert.deepEqual(
+    getTicketRequester("Новая заявка\nTicket: A1B2-C3D4\nRequester ID: 12345\nDetails"),
+    { ticketId: "A1B2-C3D4", requesterId: "12345" },
+  );
+  assert.deepEqual(
+    getTicketRequester("New request\nTicket: A1B2-C3D4\nRequester ID: 12345\nRequester language: es\n\nDetails"),
+    { ticketId: "A1B2-C3D4", requesterId: "12345", languageCode: "es" },
+  );
+  assert.equal(getTicketRequester("Requester ID: 12345"), null);
+});
+
+test("Telegram language codes normalize to supported locales with English fallback", () => {
+  assert.equal(localeFor("zh-Hans"), "zh");
+  assert.equal(localeFor("pt_BR"), "pt");
+  assert.equal(localeFor("xx-YY"), "en");
+  assert.equal(localeFor(undefined), "en");
+});
+
+test("AI and support requests are limited per Telegram user", async () => {
+  const sent = [];
+  let aiCalls = 0;
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    sendMessage: async (chatId, text) => sent.push({ chatId, text }),
+  };
+  const ai = {
+    ask: async () => {
+      aiCalls += 1;
+      return { provider: "Gemini", text: "Answer" };
+    },
+  };
+  const config = { adminIds: new Set(["200"]), customCommands: [] };
+  const handleUpdate = createUpdateHandler(telegram, ai, config);
+  const userId = 87654321;
+
+  for (let index = 0; index < 6; index += 1) {
+    await handleUpdate({
+      update_id: 100 + index,
+      message: {
+        chat: { id: userId, type: "private" },
+        from: { id: userId, language_code: "en" },
+        text: "/ask A question",
+      },
+    });
+  }
+  await handleUpdate({
+    update_id: 200,
+    message: {
+      chat: { id: userId, type: "private" },
+      from: { id: userId, language_code: "en" },
+      text: "/report A support request",
+    },
+  });
+
+  assert.equal(aiCalls, 5);
+  assert.equal(sent.filter((entry) => String(entry.chatId) === "200").length, 0);
+  assert.equal(sent.filter((entry) => entry.text.includes("Too many requests")).length, 2);
+});
+
+test("private menu and privacy notice use the Telegram profile language", async () => {
+  const sent = [];
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    sendMessage: async (chatId, text, replyMarkup) => sent.push({ chatId, text, replyMarkup }),
+  };
+  const config = { adminIds: new Set(), customCommands: [] };
+  const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config);
+
+  await handleUpdate({
+    update_id: 3,
+    message: {
+      chat: { id: 100, type: "private" },
+      from: { id: 100, language_code: "es-MX" },
+      text: "/start",
+    },
+  });
+  assert.match(sent[0].text, /¡Hola!/);
+  assert.deepEqual(Object.keys(sent[0].replyMarkup), ["inline_keyboard"]);
+
+  await handleUpdate({
+    update_id: 4,
+    message: {
+      chat: { id: 100, type: "private" },
+      from: { id: 100, language_code: "es-MX" },
+      text: "/privacy",
+    },
+  });
+  assert.match(sent[1].text, /^Transparencia de datos/);
+});
+
+test("support tickets reach configured admins and admin replies reach the requester", async () => {
+  const sent = [];
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    sendMessage: async (chatId, text, replyMarkup) => {
+      sent.push({ chatId, text, replyMarkup });
+    },
+  };
+  const config = {
+    adminIds: new Set(["200"]),
+    irisBotUrl: null,
+    welcomeText: "Welcome",
+  };
+  const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config);
+
+  await handleUpdate({
+    update_id: 1,
+    message: {
+      chat: { id: 100, type: "private" },
+      from: { first_name: "Requester", id: 100, language_code: "es" },
+      text: "/report The service is unavailable",
+    },
+  });
+  const ticketMessage = sent.find((entry) => String(entry.chatId) === "200");
+  assert.match(ticketMessage.text, /Ticket: [A-F0-9-]+/);
+  assert.match(ticketMessage.text, /Requester ID: 100/);
+  assert.match(ticketMessage.text, /Requester language: es/);
+
+  await handleUpdate({
+    update_id: 2,
+    message: {
+      chat: { id: 200, type: "private" },
+      from: { id: 200 },
+      reply_to_message: { text: ticketMessage.text },
+      text: "We are looking into it",
+    },
+  });
+
+  assert.equal(String(sent.at(-2).chatId), "100");
+  assert.match(sent.at(-2).text, /Respuesta de soporte/);
+  assert.match(sent.at(-2).text, /We are looking into it/);
+});
+
+test("ban commands require both allowlisting and live Telegram rights", async () => {
+  const sent = [];
+  const bans = [];
+  let botCanRestrict = true;
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    banChatMember: async (...args) => bans.push(args),
+    editMessageReplyMarkup: async () => {},
+    getChatMember: async (_chatId, userId) => {
+      if (userId === 111) return { status: "administrator", can_restrict_members: true };
+      if (userId === 999) return { status: "administrator", can_restrict_members: botCanRestrict };
+      return { status: "member", user: { id: userId } };
+    },
+    sendMessage: async (chatId, text, replyMarkup) => sent.push({ chatId, text, replyMarkup }),
+  };
+  const config = {
+    adminIds: new Set(["111"]),
+    botUserId: 999,
+    moderationChatId: "-100123",
+    welcomeText: "Welcome",
+  };
+  const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config);
+
+  await handleUpdate({
+    update_id: 10,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 111 },
+      text: "/ban 333",
+    },
+  });
+  const banPrompt = sent.at(-1);
+  const banCallback = banPrompt.replyMarkup.inline_keyboard[0][0].callback_data;
+  assert.match(banPrompt.text, /Заблокировать пользователя 333/);
+  assert.equal(bans.length, 0);
+
+  await handleUpdate({
+    update_id: 13,
+    callback_query: {
+      id: "unauthorized-confirm",
+      data: banCallback,
+      from: { id: 222 },
+      message: { chat: { id: -100123, type: "supergroup" }, message_id: 700 },
+    },
+  });
+  assert.equal(bans.length, 0);
+
+  await handleUpdate({
+    update_id: 14,
+    callback_query: {
+      id: "authorized-confirm",
+      data: banCallback,
+      from: { id: 111 },
+      message: { chat: { id: -100123, type: "supergroup" }, message_id: 700 },
+    },
+  });
+  assert.deepEqual(bans, [[-100123, 333]]);
+
+  await handleUpdate({
+    update_id: 11,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 222 },
+      text: "/ban 444",
+    },
+  });
+  assert.equal(bans.length, 1);
+  assert.match(sent.at(-1).text, /только администраторам/);
+
+  botCanRestrict = false;
+  await handleUpdate({
+    update_id: 12,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 111 },
+      text: "/ban 555",
+    },
+  });
+  assert.equal(bans.length, 1);
+  assert.match(sent.at(-1).text, /Блокировать пользователей/);
+});
+
+test("mute applies a bounded timed restriction and delete checks its own permission", async () => {
+  const sent = [];
+  const restrictions = [];
+  const deleted = [];
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    deleteMessage: async (...args) => deleted.push(args),
+    editMessageReplyMarkup: async () => {},
+    getChatMember: async (_chatId, userId) => {
+      if (userId === 111) {
+        return { status: "administrator", can_restrict_members: true, can_delete_messages: true };
+      }
+      if (userId === 999) {
+        return { status: "administrator", can_restrict_members: true, can_delete_messages: true };
+      }
+      return { status: "member", user: { id: userId } };
+    },
+    restrictChatMember: async (...args) => restrictions.push(args),
+    sendMessage: async (chatId, text, replyMarkup) => sent.push({ chatId, text, replyMarkup }),
+  };
+  const config = {
+    adminIds: new Set(["111"]),
+    botUserId: 999,
+    moderationChatId: "-100123",
+    welcomeText: "Welcome",
+  };
+  const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config);
+
+  await handleUpdate({
+    update_id: 20,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 111 },
+      text: "/mute 333 60",
+    },
+  });
+  const mutePrompt = sent.at(-1);
+  await handleUpdate({
+    update_id: 22,
+    callback_query: {
+      id: "mute-confirm",
+      data: mutePrompt.replyMarkup.inline_keyboard[0][0].callback_data,
+      from: { id: 111 },
+      message: { chat: { id: -100123, type: "supergroup" }, message_id: 701 },
+    },
+  });
+  assert.equal(restrictions.length, 1);
+  assert.equal(restrictions[0][1], 333);
+  assert.equal(restrictions[0][2].can_send_messages, false);
+  assert.ok(restrictions[0][3] > Math.floor(Date.now() / 1000));
+
+  await handleUpdate({
+    update_id: 21,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 111 },
+      reply_to_message: { from: { id: 333 }, message_id: 777 },
+      text: "/delete",
+    },
+  });
+  const deletePrompt = sent.at(-1);
+  await handleUpdate({
+    update_id: 23,
+    callback_query: {
+      id: "delete-confirm",
+      data: deletePrompt.replyMarkup.inline_keyboard[0][0].callback_data,
+      from: { id: 111 },
+      message: { chat: { id: -100123, type: "supergroup" }, message_id: 702 },
+    },
+  });
+  assert.deepEqual(deleted, [[-100123, 777]]);
+  assert.match(sent.at(-1).text, /^Журнал модерации\n\n• Время: \d{4}-\d{2}-\d{2}T/);
+  assert.match(sent.at(-1).text, /• Действие: удалил сообщение/);
+  assert.match(sent.at(-1).text, /• Цель: сообщение/);
+  assert.match(sent.at(-1).text, /• Детали: ID сообщения 777, автор ID 333/);
+});
+
+test("custom commands publish configured responses in private chat and the configured group", async () => {
+  const sent = [];
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    sendMessage: async (chatId, text) => sent.push({ chatId, text }),
+  };
+  const config = {
+    adminIds: new Set(["111"]),
+    customCommands: [{ name: "rules", description: "Правила дома", response: "Текст правил дома." }],
+    moderationChatId: "-100123",
+    welcomeText: "Welcome",
+  };
+  const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config);
+
+  await handleUpdate({
+    update_id: 30,
+    message: { chat: { id: 100, type: "private" }, from: { id: 100 }, text: "/rules" },
+  });
+  await handleUpdate({
+    update_id: 31,
+    message: { chat: { id: -100123, type: "supergroup" }, from: { id: 100 }, text: "/rules" },
+  });
+
+  assert.deepEqual(sent.map((entry) => entry.text), ["Текст правил дома.", "Текст правил дома."]);
+});
+
+test("private menu binds custom commands to buttons and roulette spins without betting", async () => {
+  const sent = [];
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    sendMessage: async (chatId, text, replyMarkup) => sent.push({ chatId, text, replyMarkup }),
+  };
+  const config = {
+    adminIds: new Set(["111"]),
+    customCommands: [{
+      name: "rules",
+      description: "Правила дома",
+      response: "Текст правил дома.",
+      buttonLabel: "Правила",
+    }],
+    menuLabels: { ask: "AI", report: "Заявка", iris: "Iris" },
+    moderationChatId: "-100123",
+    welcomeText: "Welcome",
+  };
+  const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config);
+
+  await handleUpdate({
+    update_id: 35,
+    message: { chat: { id: 100, type: "private" }, from: { id: 100, language_code: "ru" }, text: "/start" },
+  });
+  assert.ok(sent[0].replyMarkup.inline_keyboard.flat().some((button) => button.callback_data === "custom:rules"));
+  assert.deepEqual(Object.keys(sent[0].replyMarkup), ["inline_keyboard"]);
+
+  await handleUpdate({
+    update_id: 36,
+    message: { chat: { id: 100, type: "private" }, from: { id: 100, language_code: "ru" }, text: "/roulette" },
+  });
+  assert.match(sent.at(-1).text, /Рулетка выпала на \d+ \(/);
+  assert.match(sent.at(-1).text, /без ставок/);
+  const result = spinRoulette();
+  assert.ok(result.number >= 0 && result.number <= 36);
+  assert.ok(["зелёный", "красный", "чёрный"].includes(result.color));
+});
+
+test("open-source catalog contains six MIT-compatible sources", () => {
+  assert.equal(SOURCE_CATALOG.length, 6);
+  assert.ok(SOURCE_CATALOG.every((source) => source.license === "MIT"));
+  assert.match(getSourceCatalogSummary(), /grammyjs\/grammY/);
+  assert.match(getSourceCatalogSummary(), /1inch\/shieldy/);
+});
+
+test("Telegram command menus separate private and group moderation commands", () => {
+  const menus = getCommandMenus({
+    customCommands: [{ name: "rules", description: "Правила дома" }],
+  });
+
+  assert.ok(menus.private.some((command) => command.command === "rules"));
+  assert.ok(menus.group.some((command) => command.command === "rules"));
+  assert.ok(menus.group.some((command) => command.command === "ban"));
+  assert.ok(menus.group.some((command) => command.command === "warn"));
+  assert.equal(menus.private.some((command) => command.command === "ban"), false);
+  const spanishMenus = getCommandMenus({ customCommands: [] }, "es");
+  assert.match(spanishMenus.private.find((command) => command.command === "start").description, /¡Hola!/);
+});
+
+test("moderator panel buttons collect an ID and still require explicit confirmation", async () => {
+  const sent = [];
+  const bans = [];
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    banChatMember: async (...args) => bans.push(args),
+    editMessageReplyMarkup: async () => {},
+    getChatMember: async (_chatId, userId) => {
+      if (userId === 111 || userId === 999) {
+        return { status: "administrator", can_restrict_members: true };
+      }
+      return { status: "member", user: { id: userId } };
+    },
+    sendMessage: async (chatId, text, replyMarkup) => sent.push({ chatId, text, replyMarkup }),
+  };
+  const config = {
+    adminIds: new Set(["111"]),
+    botUserId: 999,
+    customCommands: [],
+    moderationChatId: "-100123",
+    welcomeText: "Welcome",
+  };
+  const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config);
+
+  await handleUpdate({
+    update_id: 60,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 111 },
+      text: "/modpanel",
+    },
+  });
+  const panel = sent.at(-1);
+  const banButton = panel.replyMarkup.inline_keyboard[0][0];
+  assert.equal(banButton.callback_data, "modpanel:ban");
+
+  await handleUpdate({
+    update_id: 61,
+    callback_query: {
+      id: "panel-ban",
+      data: banButton.callback_data,
+      from: { id: 111 },
+      message: { chat: { id: -100123, type: "supergroup" }, message_id: 900 },
+    },
+  });
+  await handleUpdate({
+    update_id: 62,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 111 },
+      text: "333",
+    },
+  });
+  const confirmation = sent.at(-1);
+  assert.equal(bans.length, 0);
+
+  await handleUpdate({
+    update_id: 63,
+    callback_query: {
+      id: "panel-confirm",
+      data: confirmation.replyMarkup.inline_keyboard[0][0].callback_data,
+      from: { id: 111 },
+      message: { chat: { id: -100123, type: "supergroup" }, message_id: 901 },
+    },
+  });
+  assert.deepEqual(bans, [[-100123, 333]]);
+});
+
+test("warnings accumulate and the third warning applies a timed mute", async () => {
+  const sent = [];
+  const restrictions = [];
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    getChatMember: async (_chatId, userId) => {
+      if (userId === 111 || userId === 999) {
+        return { status: "administrator", can_restrict_members: true };
+      }
+      return { status: "member", user: { id: userId } };
+    },
+    restrictChatMember: async (...args) => restrictions.push(args),
+    sendMessage: async (chatId, text) => sent.push({ chatId, text }),
+  };
+  const config = {
+    adminIds: new Set(["111"]),
+    botUserId: 999,
+    customCommands: [],
+    moderationChatId: "-100123",
+  };
+  const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config);
+
+  for (let index = 1; index <= 3; index += 1) {
+    await handleUpdate({
+      update_id: 70 + index,
+      message: {
+        chat: { id: -100123, type: "supergroup" },
+        from: { first_name: "Mod", id: 111 },
+        text: `/warn 333 reason ${index}`,
+      },
+    });
+  }
+
+  assert.equal(restrictions.length, 1);
+  assert.equal(restrictions[0][1], 333);
+  assert.match(sent.at(-1).text, /лимит 3 достигнут — пользователь ограничен на 10 мин/);
+
+  await handleUpdate({
+    update_id: 74,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 111 },
+      text: "/warnings 333",
+    },
+  });
+  assert.match(sent.at(-1).text, /0 предупреждений/);
+});
+
+test("privacy command discloses configured AI routing and data handling", async () => {
+  const sent = [];
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    sendMessage: async (chatId, text) => sent.push({ chatId, text }),
+  };
+  const config = {
+    adminIds: new Set(["111"]),
+    customCommands: [],
+    geminiApiKey: "test-key",
+    hfSpaceApiUrl: null,
+    moderationChatId: "-100123",
+    welcomeText: "Welcome",
+  };
+  const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config);
+
+  await handleUpdate({
+    update_id: 40,
+    message: { chat: { id: 100, type: "private" }, from: { id: 100, language_code: "ru" }, text: "/privacy" },
+  });
+
+  assert.match(sent[0].text, /в Gemini/);
+  assert.match(sent[0].text, /Заявки не сохраняются в отдельной базе/);
+  assert.match(sent[0].text, /не составляет досье/);
+});
+
+test("Iris spam flags request confirmation and never directly ban a user", async () => {
+  const sent = [];
+  const bans = [];
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    banChatMember: async (...args) => bans.push(args),
+    getChatMember: async (_chatId, userId) => {
+      if (userId === 111 || userId === 999) {
+        return { status: "administrator", can_restrict_members: true };
+      }
+      return { status: "member", user: { id: userId } };
+    },
+    sendMessage: async (chatId, text, replyMarkup) => sent.push({ chatId, text, replyMarkup }),
+  };
+  const config = {
+    adminIds: new Set(["111"]),
+    botUserId: 999,
+    customCommands: [],
+    irisBotId: "123456",
+    moderationChatId: "-100123",
+    welcomeText: "Welcome",
+  };
+  const iris = {
+    configured: true,
+    checkSpam: async () => ({ is_spam: true, is_scam: false, is_ignore: false }),
+  };
+  const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config, iris);
+
+  await handleUpdate({
+    update_id: 50,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { first_name: "Mod", id: 111 },
+      text: "/irischeck 333",
+    },
+  });
+
+  assert.equal(bans.length, 0);
+  assert.match(sent.at(-1).text, /Это сигнал для проверки, а не доказательство/);
+  assert.match(sent.at(-1).replyMarkup.inline_keyboard[0][0].callback_data, /mod:confirm:ban:333/);
+});
+
+test("admin IDs must be numeric and non-empty", () => {
+  assert.deepEqual([...parseAdminIds("123, 456")], ["123", "456"]);
+  assert.throws(() => parseAdminIds("123,abc"), /numeric Telegram user IDs/);
+  assert.throws(() => parseAdminIds(" , "), /numeric Telegram user IDs/);
+});
+
+test("configuration requires an HTTPS webhook endpoint and an AI provider", () => {
+  const base = {
+    BOT_TOKEN: "test-token",
+    ADMIN_IDS: "123",
+    MODERATION_CHAT_ID: "-100123",
+    WEBHOOK_URL: "https://example.com/telegram/webhook",
+    WEBHOOK_SECRET: "test_secret",
+    GEMINI_API_KEY: "test-key",
+  };
+
+  assert.equal(loadConfig(base).port, 8080);
+  assert.equal(loadConfig(base).freeMode, true);
+  assert.equal(loadConfig(base).captchaEnabled, true);
+  assert.equal(loadConfig(base).captchaTtlSeconds, 300);
+  assert.equal(loadConfig(base).integrationApiToken, null);
+  const integrationToken = "a".repeat(32);
+  assert.equal(
+    loadConfig({ ...base, INTEGRATION_API_TOKEN: integrationToken }).integrationApiToken,
+    integrationToken,
+  );
+  assert.throws(
+    () => loadConfig({ ...base, INTEGRATION_API_TOKEN: "short" }),
+    /INTEGRATION_API_TOKEN must be 32-256 URL-safe characters/,
+  );
+  assert.ok(loadConfig(base).customCommands.some((command) => command.name === "rules"));
+  assert.throws(
+    () => loadConfig({ ...base, WEBHOOK_URL: "http://example.com/telegram/webhook" }),
+    /must use HTTPS/,
+  );
+  assert.throws(() => loadConfig({ ...base, IRIS_BOT_URL: "https://not-t.me/bot" }), /must point to t.me/);
+  assert.throws(() => loadConfig({ ...base, GEMINI_API_KEY: "" }), /Configure GEMINI_API_KEY/);
+});
+
+test("configuration derives a Render webhook and supports polling", () => {
+  const base = {
+    BOT_TOKEN: "test-token",
+    ADMIN_IDS: "123",
+    MODERATION_CHAT_ID: "-100123",
+    GEMINI_API_KEY: "test-key",
+  };
+
+  const render = loadConfig({
+    ...base,
+    RENDER_EXTERNAL_URL: "https://spyders-chat.onrender.com",
+  });
+  assert.equal(render.webhookUrl, "https://spyders-chat.onrender.com/telegram/webhook");
+  assert.match(render.webhookSecret, /^[A-Fa-f0-9]{40}$/);
+
+  const polling = loadConfig(base);
+  assert.equal(polling.webhookUrl, null);
+  assert.equal(polling.webhookSecret, null);
+});

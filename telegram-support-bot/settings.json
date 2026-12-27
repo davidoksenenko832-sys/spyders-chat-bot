@@ -1,0 +1,10 @@
+{
+  "customCommands": [
+    {
+      "name": "rules",
+      "description": "Правила дома",
+      "buttonLabel": "Правила дома",
+      "response": "Правила дома: добавьте актуальную версию в settings.json."
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createTelegramClient } from "../src/telegram.js";
+
+test("Telegram command registration passes a locale-specific language code", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestBody;
+  globalThis.fetch = async (_url, options) => {
+    requestBody = JSON.parse(options.body);
+    return new Response(JSON.stringify({ ok: true, result: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const telegram = createTelegramClient("test-token");
+    await telegram.setMyCommands(
+      [{ command: "start", description: "Hola" }],
+      { type: "default" },
+      "es",
+    );
+    assert.equal(requestBody.language_code, "es");
+    assert.deepEqual(requestBody.scope, { type: "default" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Telegram polling requests updates and can delete a webhook", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body) });
+    return new Response(
+      JSON.stringify({ ok: true, result: String(url).endsWith("/getUpdates") ? [] : true }),
+      { status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const telegram = createTelegramClient("test-token");
+    assert.deepEqual(await telegram.getUpdates(42), []);
+    await telegram.deleteWebhook();
+    assert.match(calls[0].url, /getUpdates$/);
+    assert.equal(calls[0].body.offset, 42);
+    assert.match(calls[1].url, /deleteWebhook$/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
