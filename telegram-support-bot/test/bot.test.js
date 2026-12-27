@@ -14,17 +14,25 @@ import {
 import { loadConfig, parseAdminIds } from "../src/config.js";
 import { localeFor } from "../src/i18n.js";
 import { getSourceCatalogSummary, SOURCE_CATALOG } from "../src/source-catalog.js";
+import { partyQuestion } from "../src/party.js";
 
 function createMafiaHarness(failPrivateChatId = null) {
   const sent = [];
   const edits = [];
   const games = new Map();
+  const partyGames = new Map();
   let updateId = 7000;
   const stateStore = {
     getMafiaGame: (chatId) => structuredClone(games.get(String(chatId)) ?? null),
     createMafiaGame: (chatId, game) => games.set(String(chatId), structuredClone(game)),
     saveMafiaGame: (chatId, game) => {
       games.set(String(chatId), structuredClone(game));
+      return true;
+    },
+    getPartyGame: (chatId) => structuredClone(partyGames.get(String(chatId)) ?? null),
+    createPartyGame: (chatId, game) => partyGames.set(String(chatId), structuredClone(game)),
+    savePartyGame: (chatId, game) => {
+      partyGames.set(String(chatId), structuredClone(game));
       return true;
     },
   };
@@ -40,11 +48,15 @@ function createMafiaHarness(failPrivateChatId = null) {
   const handleUpdate = createUpdateHandler(
     telegram,
     {},
-    { moderationChatId: "-100999", stateStore },
+    { adminIds: new Set(), moderationChatId: "-100999", stateStore },
   );
   function actionData(action, target, chatId = -100123) {
     const gameId = games.get(String(chatId))?.gameId;
     return `mafia:${chatId}:${gameId}:${action}${target === undefined ? "" : `:${target}`}`;
+  }
+  function partyActionData(action, value, chatId = -100123) {
+    const gameId = partyGames.get(String(chatId))?.gameId;
+    return `party:${chatId}:${gameId}:${action}${value === undefined ? "" : `:${value}`}`;
   }
   async function callback(userId, data, chat = { id: -100123, type: "supergroup" }) {
     updateId += 1;
@@ -58,7 +70,7 @@ function createMafiaHarness(failPrivateChatId = null) {
       },
     });
   }
-  return { actionData, callback, edits, games, handleUpdate, sent };
+  return { actionData, callback, edits, games, handleUpdate, partyActionData, partyGames, sent };
 }
 
 test("ticket queue exposes start and resolve actions", () => {
@@ -164,6 +176,112 @@ test("callbacks from a previous Mafia session cannot affect a new lobby", async 
 
   await harness.callback(2, `mafia:${chatId}:${previousGameId}:join`);
   assert.equal(harness.games.get(String(chatId)).state.players.length, 1);
+});
+
+test("party quiz lobby supports settings and scores group answers", async () => {
+  const harness = createMafiaHarness();
+  const chatId = -100123;
+  await harness.handleUpdate({
+    update_id: 7300,
+    message: {
+      chat: { id: chatId, type: "supergroup" },
+      from: { id: 1 },
+      text: "/party",
+    },
+  });
+  await harness.callback(2, harness.partyActionData("join", undefined, chatId));
+  await harness.callback(1, harness.partyActionData("set_limit", 6, chatId));
+  await harness.callback(1, harness.partyActionData("set_rounds", 3, chatId));
+  await harness.callback(1, harness.partyActionData("start", undefined, chatId));
+
+  let game = harness.partyGames.get(String(chatId));
+  assert.equal(game.phase, "question");
+  assert.equal(game.maxPlayers, 6);
+  assert.equal(game.totalRounds, 3);
+  const correct = partyQuestion(1).answer;
+  await harness.callback(1, harness.partyActionData("answer", correct, chatId));
+  await harness.callback(2, harness.partyActionData("answer", correct, chatId));
+
+  game = harness.partyGames.get(String(chatId));
+  assert.equal(game.phase, "result");
+  assert.equal(game.scores[1], 1);
+  assert.equal(game.scores[2], 1);
+  assert.ok(harness.edits.some(([, , text]) => text.includes("Ответ:")));
+
+  await harness.callback(1, harness.partyActionData("next", undefined, chatId));
+  assert.equal(harness.partyGames.get(String(chatId)).round, 2);
+});
+
+test("party quiz callbacks are bound to the original group and session", async () => {
+  const harness = createMafiaHarness();
+  const chatId = -100123;
+  await harness.handleUpdate({
+    update_id: 7400,
+    message: {
+      chat: { id: chatId, type: "supergroup" },
+      from: { id: 1 },
+      text: "/party",
+    },
+  });
+  const oldGameId = harness.partyGames.get(String(chatId)).gameId;
+  await harness.callback(
+    2,
+    `party:${chatId}:${oldGameId}:join`,
+    { id: -100456, type: "supergroup" },
+  );
+  assert.equal(harness.partyGames.get(String(chatId)).players.length, 1);
+
+  await harness.callback(1, harness.partyActionData("end", undefined, chatId));
+  await harness.handleUpdate({
+    update_id: 7401,
+    message: {
+      chat: { id: chatId, type: "supergroup" },
+      from: { id: 1 },
+      text: "/party",
+    },
+  });
+  await harness.callback(2, `party:${chatId}:${oldGameId}:join`);
+  assert.equal(harness.partyGames.get(String(chatId)).players.length, 1);
+});
+
+test("colon-prefixed help and Minecraft namespace commands work", async () => {
+  const harness = createMafiaHarness();
+  for (const [index, [chatId, text]] of [
+    [-100123, ":party"],
+    [-100456, ":minecraft:party"],
+    [-100789, "/minecraft:party"],
+  ].entries()) {
+    await harness.handleUpdate({
+      update_id: 7500 + index,
+      message: {
+        chat: { id: chatId, type: "supergroup" },
+        from: { id: 1 },
+        text,
+      },
+    });
+    assert.equal(harness.partyGames.get(String(chatId)).phase, "lobby");
+  }
+  await harness.handleUpdate({
+    update_id: 7510,
+    message: {
+      chat: { id: -100987, type: "supergroup" },
+      from: { id: 1 },
+      text: ":minecraft:mafia",
+    },
+  });
+  assert.equal(harness.games.get("-100987").state.phase.kind, "lobby");
+
+  await harness.handleUpdate({
+    update_id: 7511,
+    message: {
+      chat: { id: 1, type: "private" },
+      from: { id: 1 },
+      text: ":help",
+    },
+  });
+  const helpText = harness.sent.find(({ chatId, text }) => chatId === 1 && text.includes(":ask"))?.text;
+  assert.ok(helpText);
+  assert.match(helpText, /:minecraft:party/);
 });
 
 test("operator dashboard renders state and inline actions", () => {
@@ -658,8 +776,16 @@ test("custom commands publish configured responses in private chat and the confi
     update_id: 31,
     message: { chat: { id: -100123, type: "supergroup" }, from: { id: 100 }, text: "/rules" },
   });
+  await handleUpdate({
+    update_id: 32,
+    message: { chat: { id: 100, type: "private" }, from: { id: 100 }, text: ":minecraft:rules" },
+  });
 
-  assert.deepEqual(sent.map((entry) => entry.text), ["Текст правил дома.", "Текст правил дома."]);
+  assert.deepEqual(sent.map((entry) => entry.text), [
+    "Текст правил дома.",
+    "Текст правил дома.",
+    "Текст правил дома.",
+  ]);
 });
 
 test("private menu binds custom commands to buttons and roulette spins without betting", async () => {
@@ -716,6 +842,8 @@ test("Telegram command menus separate private and group moderation commands", ()
   assert.ok(menus.group.some((command) => command.command === "rules"));
   assert.ok(menus.group.some((command) => command.command === "ban"));
   assert.ok(menus.group.some((command) => command.command === "mafia"));
+  assert.ok(menus.group.some((command) => command.command === "party"));
+  assert.ok(menus.group.some((command) => command.command === "quiz"));
   assert.ok(menus.group.some((command) => command.command === "warn"));
   assert.equal(menus.private.some((command) => command.command === "ban"), false);
   assert.equal(menus.private.some((command) => command.command === "mafia"), false);

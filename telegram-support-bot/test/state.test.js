@@ -77,6 +77,27 @@ test("state store persists Mafia sessions and can clear them", () => {
   }
 });
 
+test("state store persists party quiz sessions and clears them with games", () => {
+  const directory = mkdtempSync(join(tmpdir(), "spyders-party-"));
+  const path = join(directory, "state.json");
+
+  try {
+    const state = createStateStore(path);
+    const game = { chatId: -100123, gameId: "quiz-1", phase: "lobby" };
+    state.createPartyGame(-100123, game);
+    const reloaded = createStateStore(path);
+    assert.deepEqual(reloaded.getPartyGame(-100123), game);
+    assert.equal(reloaded.snapshot().partyGames, 1);
+    game.phase = "question";
+    assert.equal(reloaded.savePartyGame(-100123, game), true);
+    assert.equal(reloaded.getPartyGame(-100123).phase, "question");
+    reloaded.clear("games");
+    assert.equal(reloaded.getPartyGame(-100123), null);
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+});
+
 test("state store tracks and cools down repeated flood incidents", () => {
   const directory = mkdtempSync(join(tmpdir(), "spyders-floods-"));
   const path = join(directory, "state.json");

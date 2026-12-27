@@ -8,6 +8,13 @@ import {
   newMafiaGame,
   pendingNight,
 } from "./mafia.js";
+import {
+  applyPartyAction,
+  newPartyQuiz,
+  partyQuestion,
+  PARTY_ROUND_OPTIONS,
+  PartyRuleError,
+} from "./party.js";
 
 const MAX_PROMPT_LENGTH = 3000;
 const MAX_REPORT_LENGTH = 2500;
@@ -21,7 +28,7 @@ const requestAttempts = new Map();
 const warningCounts = new Map();
 const recentMessages = new Map();
 const pendingCaptchas = new Map();
-const mafiaUpdateQueues = new Map();
+const gameUpdateQueues = new Map();
 const RED_ROULETTE_NUMBERS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
 
 function allowUserRequest(userId) {
@@ -90,6 +97,17 @@ function mainMenu(config, locale) {
 
 function getWelcomeText(config, locale) {
   return config.welcomeText ?? translate(locale, "welcome");
+}
+
+function parseCommand(text) {
+  const match = text?.trim().match(
+    /^(?:\/|:)(?:minecraft:)?([a-z][a-z0-9_]*)(?:@(\w+))?(?:\s+([\s\S]*))?$/i,
+  );
+  if (!match) return null;
+  return {
+    name: match[1].toLowerCase(),
+    argument: match[3]?.trim() ?? "",
+  };
 }
 
 export function createCaptchaChallenge() {
@@ -282,35 +300,38 @@ async function answerQuestion(telegram, ai, message, prompt, provider = "auto", 
 function formatCommandList(config, chatType, locale) {
   const builtInCommands = chatType === "private"
     ? [
-        ["/ask <question>", translate(locale, "helpAsk")],
-        ["/hf <question>", translate(locale, "helpHf")],
-        ["/report <description>", translate(locale, "helpReport")],
-        ["/commands", translate(locale, "helpCommands")],
-        ["/privacy", translate(locale, "helpPrivacy")],
-        ["/menu", translate(locale, "helpMenu")],
-        ["/dashboard", "панель оператора"],
-        ["/tickets", "очередь заявок"],
-        ["/games", translate(locale, "gamesPrompt")],
+        [":ask <question>", translate(locale, "helpAsk")],
+        [":hf <question>", translate(locale, "helpHf")],
+        [":report <description>", translate(locale, "helpReport")],
+        [":commands", translate(locale, "helpCommands")],
+        [":privacy", translate(locale, "helpPrivacy")],
+        [":menu", translate(locale, "helpMenu")],
+        [":dashboard", "панель оператора"],
+        [":tickets", "очередь заявок"],
+        [":games", translate(locale, "gamesPrompt")],
       ]
     : [
-        ["/modhelp", translate(locale, "groupModHelp")],
-        ["/modpanel", translate(locale, "groupModPanel")],
-        ["/ban <user_id>", translate(locale, "groupBan")],
-        ["/unban <user_id>", translate(locale, "groupUnban")],
-        ["/mute <user_id> <minutes>", translate(locale, "groupMute")],
-        ["/delete", translate(locale, "groupDelete")],
-        ["/user <user_id>", translate(locale, "groupUser")],
-        ["/warn <user_id> [reason]", "выдать предупреждение"],
-        ["/warnings <user_id>", "показать предупреждения"],
-        ["/unwarn <user_id>", "снять одно предупреждение"],
-        ["/mafia", "создать игру «Мафия» в группе"],
-        ...(config.irisBotId ? [["/irischeck <user_id>", translate(locale, "groupIris")]] : []),
-        ["/games", translate(locale, "gamesPrompt")],
+        [":modhelp", translate(locale, "groupModHelp")],
+        [":modpanel", translate(locale, "groupModPanel")],
+        [":ban <user_id>", translate(locale, "groupBan")],
+        [":unban <user_id>", translate(locale, "groupUnban")],
+        [":mute <user_id> <minutes>", translate(locale, "groupMute")],
+        [":delete", translate(locale, "groupDelete")],
+        [":user <user_id>", translate(locale, "groupUser")],
+        [":warn <user_id> [reason]", "выдать предупреждение"],
+        [":warnings <user_id>", "показать предупреждения"],
+        [":unwarn <user_id>", "снять одно предупреждение"],
+        [":mafia", "создать игру «Мафия» в группе"],
+        [":party", "создать пати-лобби с настройками и квизом"],
+        [":quiz", "то же, что :party"],
+        ...(config.irisBotId ? [[":irischeck <user_id>", translate(locale, "groupIris")]] : []),
+        [":games", translate(locale, "gamesPrompt")],
       ];
   return [
     translate(locale, "commandsTitle"),
+    "Основной формат: :команда (например, :minecraft:party). Также работают /команда и /minecraft:команда.",
     ...builtInCommands.map(([name, description]) => `${name} — ${description}`),
-    ...(config.customCommands ?? []).map(({ name, description }) => `/${name} — ${description}`),
+    ...(config.customCommands ?? []).map(({ name, description }) => `:${name} — ${description}`),
   ].join("\n");
 }
 
@@ -336,6 +357,7 @@ export function formatDashboard(config) {
     `• Активные записи предупреждений: ${snapshot.warnings}`,
     `• Заявки в очереди: ${snapshot.tickets ?? 0}`,
     `• Сессии «Мафия»: ${snapshot.mafiaGames ?? 0}`,
+    `• Пати-сессии: ${snapshot.partyGames ?? 0}`,
     `• Пользователи с отметками флуда: ${snapshot.floodStrikeUsers ?? 0}`,
     `• Gemini за ${snapshot.budgetDate}: ${snapshot.usedToday}/${config.geminiDailyCap ?? 100}`,
   ].join("\n");
@@ -395,6 +417,8 @@ export function getCommandMenus(config, locale = "en") {
       { command: "delete", description: translate(locale, "groupDelete") },
       { command: "user", description: translate(locale, "groupUser") },
       { command: "mafia", description: "Начать игру «Мафия» в группе" },
+      { command: "party", description: "Создать лобби группового квиза" },
+      { command: "quiz", description: "Открыть пати-квиз" },
       { command: "commands", description: translate(locale, "commandsTitle") },
       { command: "privacy", description: translate(locale, "privacyButton") },
       { command: "games", description: translate(locale, "gamesButton") },
@@ -412,10 +436,10 @@ async function handleCustomCommand(telegram, message, config, locale) {
     return false;
   }
 
-  const command = message.text?.trim().match(/^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
+  const command = parseCommand(message.text);
   if (!command) return false;
 
-  const name = command[1].toLowerCase();
+  const { name } = command;
   if (name === "games") {
     await telegram.sendMessage(
       message.chat.id,
@@ -605,7 +629,7 @@ async function handleWelcomeAndFlood(telegram, message, config) {
     }
   }
 
-  if (config.duplicateDetectionEnabled && message.text && !message.text.startsWith("/")) {
+  if (config.duplicateDetectionEnabled && message.text && !parseCommand(message.text)) {
     if (config.stateStore) {
       const duplicate = config.stateStore.recordText(message.text);
       if (duplicate.duplicate) {
@@ -709,22 +733,21 @@ async function handleModerationCommand(telegram, message, config, iris) {
   }
 
   const text = message.text?.trim();
-  const command = text?.match(/^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
+  const command = parseCommand(text);
   if (!command) return false;
 
-  const name = command[1].toLowerCase();
-  const argument = command[2]?.trim() ?? "";
+  const { name, argument } = command;
   if (!["modhelp", "modpanel", "ban", "unban", "mute", "delete", "user", "warn", "warnings", "unwarn", "irischeck"].includes(name)) {
     return false;
   }
 
   if (name === "modhelp") {
     const irisCommand = config.irisBotId
-      ? "\n/irischeck <user_id> — проверить флаги Iris и запросить подтверждение бана при наличии spam/scam"
+      ? "\n:irischeck <user_id> — проверить флаги Iris и запросить подтверждение бана при наличии spam/scam"
       : "";
     await telegram.sendMessage(
       message.chat.id,
-      `Команды модератора:\n/ban <user_id>\n/unban <user_id>\n/mute <user_id> <минуты>\n/warn <user_id> [причина]\n/warnings <user_id>\n/unwarn <user_id>\n/delete — удалить сообщение, на которое вы ответили\n/user <user_id>${irisCommand}\nДоступны только в настроенной группе при наличии соответствующих прав Telegram.`,
+      `Команды модератора:\n:ban <user_id>\n:unban <user_id>\n:mute <user_id> <минуты>\n:warn <user_id> [причина]\n:warnings <user_id>\n:unwarn <user_id>\n:delete — удалить сообщение, на которое вы ответили\n:user <user_id>${irisCommand}\nДоступны только в настроенной группе при наличии соответствующих прав Telegram.`,
     );
     return true;
   }
@@ -746,7 +769,7 @@ async function handleModerationCommand(telegram, message, config, iris) {
 
   if (name === "delete") {
     if (argument || !message.reply_to_message) {
-      await telegram.sendMessage(message.chat.id, "Ответьте командой /delete на сообщение, которое нужно удалить.");
+      await telegram.sendMessage(message.chat.id, "Ответьте командой :delete на сообщение, которое нужно удалить.");
       return true;
     }
 
@@ -777,8 +800,8 @@ async function handleModerationCommand(telegram, message, config, iris) {
     await telegram.sendMessage(
       message.chat.id,
       name === "mute"
-        ? "Использование: /mute <user_id> <минуты>"
-        : `Использование: /${name} <user_id>`,
+        ? "Использование: :mute <user_id> <минуты>"
+        : `Использование: :${name} <user_id>`,
     );
     return true;
   }
@@ -806,7 +829,7 @@ async function handleModerationCommand(telegram, message, config, iris) {
 
   if (name === "user") {
     if (parts.length) {
-      await telegram.sendMessage(message.chat.id, "Использование: /user <user_id>");
+      await telegram.sendMessage(message.chat.id, "Использование: :user <user_id>");
       return true;
     }
     const identity = target.user;
@@ -820,7 +843,7 @@ async function handleModerationCommand(telegram, message, config, iris) {
 
   if (name === "warnings" || name === "unwarn" || name === "warn") {
     if (name === "warnings" && parts.length) {
-      await telegram.sendMessage(message.chat.id, "Использование: /warnings <user_id>");
+      await telegram.sendMessage(message.chat.id, "Использование: :warnings <user_id>");
       return true;
     }
     const key = warningKey(message.chat.id, targetId);
@@ -834,7 +857,7 @@ async function handleModerationCommand(telegram, message, config, iris) {
     }
     if (name === "unwarn") {
       if (parts.length) {
-        await telegram.sendMessage(message.chat.id, "Использование: /unwarn <user_id>");
+        await telegram.sendMessage(message.chat.id, "Использование: :unwarn <user_id>");
         return true;
       }
       if (count === 0) {
@@ -924,7 +947,7 @@ async function handleModerationCommand(telegram, message, config, iris) {
 
   if (name === "irischeck") {
     if (parts.length) {
-      await telegram.sendMessage(message.chat.id, "Использование: /irischeck <user_id>");
+      await telegram.sendMessage(message.chat.id, "Использование: :irischeck <user_id>");
       return true;
     }
     if (!iris?.configured) {
@@ -986,7 +1009,7 @@ async function handleModerationCommand(telegram, message, config, iris) {
   }
 
   if (parts.length) {
-    await telegram.sendMessage(message.chat.id, `Использование: /${name} <user_id>`);
+    await telegram.sendMessage(message.chat.id, `Использование: :${name} <user_id>`);
     return true;
   }
   if (!hasTelegramRight(actor, "can_restrict_members")) {
@@ -1051,7 +1074,7 @@ async function handleModerationPanelCallback(telegram, query, config) {
     unban: "Отправьте Telegram ID для разблокировки.",
     user: "Отправьте Telegram ID участника для просмотра профиля.",
   };
-  await telegram.sendMessage(chat.id, instructions[action] + "\n/cancel — отменить ввод.");
+  await telegram.sendMessage(chat.id, instructions[action] + "\n:cancel — отменить ввод.");
 }
 
 async function handlePendingModerationInput(telegram, message, config, iris) {
@@ -1060,7 +1083,7 @@ async function handlePendingModerationInput(telegram, message, config, iris) {
   if (!action) return false;
 
   const input = message.text?.trim() ?? "";
-  if (input === "/cancel" || input.toLowerCase() === "cancel") {
+  if (input === "/cancel" || input === ":cancel" || input.toLowerCase() === "cancel") {
     pendingModerationAction.delete(key);
     await telegram.sendMessage(message.chat.id, "Ввод отменён.");
     return true;
@@ -1073,21 +1096,21 @@ async function handlePendingModerationInput(telegram, message, config, iris) {
       pendingModerationAction.delete(key);
       return true;
     }
-    commandText = "/delete";
+    commandText = ":delete";
   } else if (action === "mute") {
     if (!/^\d+\s+\d+$/.test(input)) {
       await telegram.sendMessage(message.chat.id, "Нужны только ID и минуты через пробел; ввод отменён.");
       pendingModerationAction.delete(key);
       return true;
     }
-    commandText = `/mute ${input}`;
+    commandText = `:mute ${input}`;
   } else {
     if (!/^\d+$/.test(input)) {
       await telegram.sendMessage(message.chat.id, "Нужен числовой Telegram ID; ввод отменён.");
       pendingModerationAction.delete(key);
       return true;
     }
-    commandText = `/${action} ${input}`;
+    commandText = `:${action} ${input}`;
   }
 
   pendingModerationAction.delete(key);
@@ -1096,10 +1119,10 @@ async function handlePendingModerationInput(telegram, message, config, iris) {
 }
 
 async function handleOperationalCommand(telegram, message, config) {
-  const command = message.text?.trim().match(/^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
+  const command = parseCommand(message.text);
   if (!command) return false;
 
-  const name = command[1].toLowerCase();
+  const { name, argument } = command;
   if (!["status", "budget", "clear"].includes(name)) return false;
   if (!isAdmin(message.from.id, config.adminIds)) {
     await telegram.sendMessage(message.chat.id, "Команда доступна только администраторам.");
@@ -1116,7 +1139,7 @@ async function handleOperationalCommand(telegram, message, config) {
     const snapshot = state.snapshot();
     await telegram.sendMessage(
       message.chat.id,
-      `Состояние:\ndedupe: ${snapshot.dedupeKeys}\nпредупреждения: ${snapshot.warnings}\nзаявки: ${snapshot.tickets}\nсессии «Мафия»: ${snapshot.mafiaGames}\nпользователи с отметками флуда: ${snapshot.floodStrikeUsers}\nбюджет UTC ${snapshot.budgetDate}: ${snapshot.usedToday}/${config.geminiDailyCap ?? 100}`,
+      `Состояние:\ndedupe: ${snapshot.dedupeKeys}\nпредупреждения: ${snapshot.warnings}\nзаявки: ${snapshot.tickets}\nсессии «Мафия»: ${snapshot.mafiaGames}\nпати-сессии: ${snapshot.partyGames}\nпользователи с отметками флуда: ${snapshot.floodStrikeUsers}\nбюджет UTC ${snapshot.budgetDate}: ${snapshot.usedToday}/${config.geminiDailyCap ?? 100}`,
     );
     return true;
   }
@@ -1129,9 +1152,9 @@ async function handleOperationalCommand(telegram, message, config) {
     return true;
   }
 
-  const selection = (command[2] ?? "").trim().toLowerCase();
+  const selection = argument.toLowerCase();
   if (!["dedupe", "warnings", "tickets", "games", "floods", "all"].includes(selection)) {
-    await telegram.sendMessage(message.chat.id, "Использование: /clear <dedupe|warnings|tickets|games|floods|all>");
+    await telegram.sendMessage(message.chat.id, "Использование: :clear <dedupe|warnings|tickets|games|floods|all>");
     return true;
   }
   state.clear(selection);
@@ -1165,20 +1188,20 @@ function mafiaKeyboard(game) {
   };
 }
 
-async function withMafiaLock(chatId, operation) {
+async function withGameLock(chatId, operation) {
   const key = String(chatId);
-  const previous = mafiaUpdateQueues.get(key) ?? Promise.resolve();
+  const previous = gameUpdateQueues.get(key) ?? Promise.resolve();
   let release;
   const current = new Promise((resolve) => {
     release = resolve;
   });
-  mafiaUpdateQueues.set(key, current);
+  gameUpdateQueues.set(key, current);
   await previous;
   try {
     return await operation();
   } finally {
     release();
-    if (mafiaUpdateQueues.get(key) === current) mafiaUpdateQueues.delete(key);
+    if (gameUpdateQueues.get(key) === current) gameUpdateQueues.delete(key);
   }
 }
 
@@ -1344,15 +1367,15 @@ async function startMafiaGame(telegram, game, stateStore) {
 }
 
 async function handleMafiaCommand(telegram, message, config) {
-  if (!/^\/mafia(?:@\w+)?(?:\s+[\s\S]*)?$/i.test(message.text?.trim() ?? "")) return false;
-  return withMafiaLock(message.chat.id, () =>
+  if (parseCommand(message.text)?.name !== "mafia") return false;
+  return withGameLock(message.chat.id, () =>
     handleMafiaCommandLocked(telegram, message, config),
   );
 }
 
 async function handleMafiaCommandLocked(telegram, message, config) {
-  const command = message.text?.trim().match(/^\/mafia(?:@\w+)?(?:\s+([\s\S]*))?$/i);
-  if (!command) return false;
+  const command = parseCommand(message.text);
+  if (command?.name !== "mafia") return false;
   if (!["group", "supergroup"].includes(message.chat.type)) {
     await telegram.sendMessage(message.chat.id, "Создать игру «Мафия» можно в группе.");
     return true;
@@ -1362,7 +1385,12 @@ async function handleMafiaCommandLocked(telegram, message, config) {
     await telegram.sendMessage(message.chat.id, "Постоянное хранилище игры недоступно.");
     return true;
   }
-  const argument = (command[1] ?? "").trim().toLowerCase();
+  const partyGame = store.getPartyGame?.(message.chat.id);
+  if (partyGame && partyGame.phase !== "finished") {
+    await telegram.sendMessage(message.chat.id, "Сначала завершите текущую пати-игру в этом чате.");
+    return true;
+  }
+  const argument = command.argument.toLowerCase();
   let game = store.getMafiaGame(message.chat.id);
   if (argument === "end") {
     if (!game) {
@@ -1401,7 +1429,7 @@ async function handleMafiaCommandLocked(telegram, message, config) {
 async function handleMafiaCallback(telegram, query, config) {
   if (!query.data?.startsWith("mafia:")) return false;
   const chatId = query.data.split(":")[1] ?? "invalid";
-  return withMafiaLock(chatId, () => handleMafiaCallbackLocked(telegram, query, config));
+  return withGameLock(chatId, () => handleMafiaCallbackLocked(telegram, query, config));
 }
 
 async function handleMafiaCallbackLocked(telegram, query, config) {
@@ -1483,6 +1511,188 @@ async function handleMafiaCallbackLocked(telegram, query, config) {
   return true;
 }
 
+function partyCallback(game, action, value) {
+  return `party:${game.chatId}:${game.gameId}:${action}${value === undefined ? "" : `:${value}`}`;
+}
+
+function partyScoreboard(game) {
+  return game.players
+    .map((playerId) => ({ playerId, score: game.scores[playerId] ?? 0 }))
+    .sort((left, right) => right.score - left.score || left.playerId - right.playerId)
+    .map((entry, index) => `${index + 1}. ${entry.playerId} — ${entry.score}`)
+    .join("\n");
+}
+
+function partyGameText(game) {
+  const players = game.players.map((id) => `${id}${id === game.hostId ? " (ведущий)" : ""}`).join(", ");
+  if (game.phase === "lobby") {
+    return [
+      "🎉 Пати-квиз — лобби",
+      `Игроки: ${game.players.length}/${game.maxPlayers}`,
+      `Раундов: ${game.totalRounds}`,
+      `Ведущий: ${game.hostId}`,
+      `Участники: ${players}`,
+      "Настройте игру и нажмите «Старт».",
+    ].join("\n");
+  }
+  if (game.phase === "question" || game.phase === "result") {
+    const question = partyQuestion(game.round);
+    const options = question.options.map((option, index) => `${String.fromCharCode(65 + index)}. ${option}`).join("\n");
+    const answered = Object.keys(game.answers).length;
+    const status = game.phase === "result"
+      ? `Ответ: ${String.fromCharCode(65 + question.answer)}. ${question.options[question.answer]}\n\nСчёт:\n${partyScoreboard(game)}`
+      : `Ответили: ${answered}/${game.players.length}`;
+    return `Раунд ${game.round}/${game.totalRounds}\n\n${question.text}\n\n${options}\n\n${status}`;
+  }
+  return `🎉 Квиз завершён!\n\nИтоговый счёт:\n${partyScoreboard(game)}`;
+}
+
+function partyGameKeyboard(game) {
+  if (game.phase === "lobby") {
+    const rows = [
+      [
+        { text: "Войти", callback_data: partyCallback(game, "join") },
+        { text: "Выйти", callback_data: partyCallback(game, "leave") },
+      ],
+      [
+        {
+          text: `Игроков: ${game.maxPlayers} −`,
+          callback_data: partyCallback(game, "set_limit", Math.max(game.players.length, 2, game.maxPlayers - 1)),
+        },
+        {
+          text: `Игроков: ${game.maxPlayers} +`,
+          callback_data: partyCallback(game, "set_limit", Math.min(20, game.maxPlayers + 1)),
+        },
+      ],
+      PARTY_ROUND_OPTIONS.map((rounds) => ({
+        text: `${rounds} раундов${rounds === game.totalRounds ? " ✓" : ""}`,
+        callback_data: partyCallback(game, "set_rounds", rounds),
+      })),
+      [
+        { text: "Старт", callback_data: partyCallback(game, "start") },
+        { text: "Закрыть", callback_data: partyCallback(game, "end") },
+      ],
+    ];
+    return { inline_keyboard: rows };
+  }
+  if (game.phase === "question") {
+    const question = partyQuestion(game.round);
+    const rows = [
+      [
+        { text: `A. ${question.options[0]}`, callback_data: partyCallback(game, "answer", 0) },
+        { text: `B. ${question.options[1]}`, callback_data: partyCallback(game, "answer", 1) },
+      ],
+      [
+        { text: `C. ${question.options[2]}`, callback_data: partyCallback(game, "answer", 2) },
+        { text: `D. ${question.options[3]}`, callback_data: partyCallback(game, "answer", 3) },
+      ],
+      [
+        { text: "Открыть ответ", callback_data: partyCallback(game, "reveal") },
+        { text: "Завершить", callback_data: partyCallback(game, "end") },
+      ],
+    ];
+    return { inline_keyboard: rows };
+  }
+  if (game.phase === "result") {
+    return {
+      inline_keyboard: [[
+        { text: game.round === game.totalRounds ? "Итоги" : "Следующий раунд", callback_data: partyCallback(game, "next") },
+        { text: "Завершить", callback_data: partyCallback(game, "end") },
+      ]],
+    };
+  }
+  return { inline_keyboard: [] };
+}
+
+async function editPartyGame(telegram, game, previous) {
+  if (!game.messageId) return;
+  if (
+    previous &&
+    partyGameText(previous) === partyGameText(game) &&
+    JSON.stringify(partyGameKeyboard(previous)) === JSON.stringify(partyGameKeyboard(game))
+  ) return;
+  await telegram.editMessageText(
+    game.chatId,
+    game.messageId,
+    partyGameText(game),
+    partyGameKeyboard(game),
+  );
+}
+
+async function handlePartyCommand(telegram, message, config) {
+  if (!["party", "quiz"].includes(parseCommand(message.text)?.name)) return false;
+  return withGameLock(message.chat.id, async () => {
+    if (!["group", "supergroup"].includes(message.chat.type)) {
+      await telegram.sendMessage(message.chat.id, "Пати-квиз можно создать в группе.");
+      return true;
+    }
+    const store = config.stateStore;
+    if (!store?.getPartyGame || !store.createPartyGame) {
+      await telegram.sendMessage(message.chat.id, "Хранилище пати-игр недоступно.");
+      return true;
+    }
+    const existing = store.getPartyGame(message.chat.id);
+    if (existing && existing.phase !== "finished") {
+      await telegram.sendMessage(message.chat.id, partyGameText(existing), partyGameKeyboard(existing));
+      return true;
+    }
+    const mafiaGame = store.getMafiaGame?.(message.chat.id);
+    if (mafiaGame && mafiaGame.state.phase.kind !== "finished") {
+      await telegram.sendMessage(message.chat.id, "Сначала завершите текущую игру «Мафия» в этом чате.");
+      return true;
+    }
+    const game = newPartyQuiz(message.chat.id, message.from.id, randomUUID().slice(0, 8));
+    const sent = await telegram.sendMessage(message.chat.id, partyGameText(game), partyGameKeyboard(game));
+    game.messageId = sent.message_id;
+    store.createPartyGame(message.chat.id, game);
+    return true;
+  });
+}
+
+async function handlePartyCallback(telegram, query, config) {
+  if (!query.data?.startsWith("party:")) return false;
+  const [, rawChatId] = query.data.split(":");
+  return withGameLock(rawChatId, async () => {
+    const [, chatIdText, gameId, action, rawValue] = query.data.split(":");
+    const chatId = Number(chatIdText);
+    const value = rawValue === undefined ? undefined : Number(rawValue);
+    const store = config.stateStore;
+    const game = Number.isSafeInteger(chatId) ? store?.getPartyGame(chatId) : null;
+    const callbackChat = query.message?.chat;
+    if (
+      !game ||
+      game.gameId !== gameId ||
+      !callbackChat ||
+      !["group", "supergroup"].includes(callbackChat.type) ||
+      String(callbackChat.id) !== String(chatId)
+    ) {
+      await telegram.answerCallbackQuery(query.id, "Эта пати-сессия уже недоступна.", true);
+      return true;
+    }
+    const previous = game;
+    let updated;
+    try {
+      updated = applyPartyAction(game, query.from.id, {
+        type: action,
+        ...(value === undefined ? {} : { value }),
+      });
+    } catch (error) {
+      if (error instanceof PartyRuleError) {
+        await telegram.answerCallbackQuery(query.id, error.message, true);
+        return true;
+      }
+      throw error;
+    }
+    store.savePartyGame(chatId, updated);
+    await telegram.answerCallbackQuery(
+      query.id,
+      action === "answer" ? "Ответ принят." : undefined,
+    );
+    await editPartyGame(telegram, updated, previous);
+    return true;
+  });
+}
+
 async function handleMessage(telegram, ai, message, config, iris) {
   if (!message.from) return;
   const locale = localeFor(message.from.language_code);
@@ -1499,6 +1709,7 @@ async function handleMessage(telegram, ai, message, config, iris) {
       }
     }
     await handleWelcomeAndFlood(telegram, message, config);
+    if (await handlePartyCommand(telegram, message, config)) return;
     if (await handleMafiaCommand(telegram, message, config)) return;
     if (await handleOperationalCommand(telegram, message, config)) return;
     if (await handlePendingModerationInput(telegram, message, config, iris)) return;
@@ -1526,6 +1737,7 @@ async function handleMessage(telegram, ai, message, config, iris) {
     }
     return;
   }
+  if (await handlePartyCommand(telegram, message, config)) return;
   if (await handleMafiaCommand(telegram, message, config)) return;
   if (await handleOperationalCommand(telegram, message, config)) return;
   if (await deliverTicketReply(telegram, message, config, locale)) return;
@@ -1533,10 +1745,9 @@ async function handleMessage(telegram, ai, message, config, iris) {
   const text = message.text?.trim();
   if (!text) return;
 
-  const command = text.match(/^\/([a-z]+)(?:@\w+)?(?:\s+([\s\S]*))?$/i);
+  const command = parseCommand(text);
   if (command) {
-    const name = command[1].toLowerCase();
-    const argument = command[2]?.trim() ?? "";
+    const { name, argument } = command;
 
     if (name === "start" || name === "menu" || name === "panel") {
       pendingAction.delete(message.from.id);
@@ -1757,6 +1968,10 @@ async function handleCaptchaCallback(telegram, query) {
 }
 
 async function handleCallback(telegram, query, config) {
+  if (query.data?.startsWith("party:")) {
+    await handlePartyCallback(telegram, query, config);
+    return;
+  }
   if (query.data?.startsWith("mafia:")) {
     await handleMafiaCallback(telegram, query, config);
     return;

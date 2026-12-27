@@ -13,6 +13,7 @@ function emptyState() {
     warnings: {},
     tickets: {},
     mafiaGames: {},
+    partyGames: {},
     floodIncidents: {},
     budget: {
       utcDate: new Date().toISOString().slice(0, 10),
@@ -33,6 +34,8 @@ export function createStateStore(path) {
         tickets: loaded.tickets && typeof loaded.tickets === "object" ? loaded.tickets : {},
         mafiaGames:
           loaded.mafiaGames && typeof loaded.mafiaGames === "object" ? loaded.mafiaGames : {},
+        partyGames:
+          loaded.partyGames && typeof loaded.partyGames === "object" ? loaded.partyGames : {},
         floodIncidents:
           loaded.floodIncidents && typeof loaded.floodIncidents === "object"
             ? loaded.floodIncidents
@@ -104,6 +107,7 @@ export function createStateStore(path) {
         warnings: Object.keys(data.warnings).length,
         tickets: Object.keys(data.tickets).length,
         mafiaGames: Object.keys(data.mafiaGames).length,
+        partyGames: Object.keys(data.partyGames).length,
         floodStrikeUsers: Object.keys(data.floodIncidents).length,
         budgetDate: data.budget.utcDate,
         usedToday: data.budget.usedToday,
@@ -113,7 +117,10 @@ export function createStateStore(path) {
       if (selection === "dedupe" || selection === "all") data.dedupe = {};
       if (selection === "warnings" || selection === "all") data.warnings = {};
       if (selection === "tickets" || selection === "all") data.tickets = {};
-      if (selection === "games" || selection === "all") data.mafiaGames = {};
+      if (selection === "games" || selection === "all") {
+        data.mafiaGames = {};
+        data.partyGames = {};
+      }
       if (selection === "floods" || selection === "all") data.floodIncidents = {};
       save();
     },
@@ -177,6 +184,21 @@ export function createStateStore(path) {
     deleteMafiaGame(chatId) {
       delete data.mafiaGames[String(chatId)];
       save();
+    },
+    createPartyGame(chatId, game) {
+      data.partyGames[String(chatId)] = game;
+      save();
+      return structuredClone(game);
+    },
+    getPartyGame(chatId) {
+      const game = data.partyGames[String(chatId)];
+      return game ? structuredClone(game) : null;
+    },
+    savePartyGame(chatId, game) {
+      if (!Object.hasOwn(data.partyGames, String(chatId))) return false;
+      data.partyGames[String(chatId)] = game;
+      save();
+      return true;
     },
     recordFloodIncident(chatId, userId, now = Date.now()) {
       const key = `${chatId}:${userId}`;

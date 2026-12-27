@@ -9,24 +9,26 @@ Moderation requires the bot to be a Telegram administrator. Each operator must b
 - Private-chat menu with support, AI, and optional Iris entry points.
 - Localized menus, support replies, privacy notices, and command descriptions for Russian, English, Spanish, Chinese, Hindi, Arabic, Portuguese, French, German, Japanese, Indonesian, Bengali, Turkish, and Urdu. The bot uses the Telegram profile language and falls back to English; AI replies are prompted in that language.
 - Administrator-authored custom command descriptions and responses remain unchanged and are not automatically translated.
-- `/panel` and inline menus with configurable quick buttons and command shortcuts.
-- `/games` and `/roulette` for a no-stakes number wheel; the game runs in this bot and needs no other bot.
-- `/mafia` starts a group Mafia lobby for 5–20 players, with private roles/actions, voting, and persistent session state. Every player must open the bot privately with `/start` before the host starts the game; `/mafia end` lets the host finish it.
+- `:panel` and inline menus with configurable quick buttons and command shortcuts.
+- `:games` and `:roulette` for a no-stakes number wheel; the game runs in this bot and needs no other bot.
+- `:mafia` starts a group Mafia lobby for 5–20 players, with private roles/actions, voting, and persistent session state. Every player must open the bot privately with `/start` before the host starts the game; `:mafia end` lets the host finish it.
+- `:party` (or `:quiz`) opens a group party-quiz lobby. The host can set the player cap (2–20) and choose 3, 5, or 10 rounds; participants answer with group buttons, and the host can reveal a round early or move on. Only one active game is allowed per group at a time.
+- `:command` is the preferred chat syntax for every built-in and custom command. Minecraft-style `:minecraft:command` and `/minecraft:command` also work. Standard `/command` remains supported and is required by Telegram's command menu. In groups, colon aliases require the bot to receive regular messages; disable privacy mode with BotFather or make the bot an administrator.
 - Tickets sent to the configured Telegram admin IDs.
 - Admin replies to the ticket message are delivered to the ticket requester.
-- `/ban <user_id>`, `/unban <user_id>`, `/mute <user_id> <minutes>`, `/delete` (as a reply), and `/user <user_id>` in the configured group.
-- `/modpanel` opens an inline moderation console; selected actions still require typed input and a separate confirmation.
+- `:ban <user_id>`, `:unban <user_id>`, `:mute <user_id> <minutes>`, `:delete` (as a reply), and `:user <user_id>` in the configured group.
+- `:modpanel` opens an inline moderation console; selected actions still require typed input and a separate confirmation.
 - Ban, unban, mute, and delete ask the initiating moderator to confirm; permissions are rechecked when confirmed.
-- `/warn`, `/warnings`, and `/unwarn` provide a warning system. `AUTO_MUTE_ENABLED=true` optionally mutes on the third warning for 10 minutes.
+- `:warn`, `:warnings`, and `:unwarn` provide a warning system. `AUTO_MUTE_ENABLED=true` optionally mutes on the third warning for 10 minutes.
 - `WELCOME_ENABLED=true` enables new-member greetings. `FLOOD_PROTECTION_ENABLED=true` enables deletion of messages exceeding five per 10 seconds.
-- Optional flood auto-ban: when enabled, repeated flood incidents can trigger a temporary ban. It is disabled by default, applies only in the configured group, skips allowlisted operators and Telegram group admins, and requires the bot's live ban permission. It uses no AI decisions. Configure `AUTO_BAN_ENABLED=true`, `AUTO_BAN_STRIKES` (2–10 incidents; default 3), and `AUTO_BAN_DURATION_MINUTES` (1–10080; default 1440). Each user's incident count has a 10-minute cooldown and a 24-hour window; `/clear floods` clears tracked incidents.
+- Optional flood auto-ban: when enabled, repeated flood incidents can trigger a temporary ban. It is disabled by default, applies only in the configured group, skips allowlisted operators and Telegram group admins, and requires the bot's live ban permission. It uses no AI decisions. Configure `AUTO_BAN_ENABLED=true`, `AUTO_BAN_STRIKES` (2–10 incidents; default 3), and `AUTO_BAN_DURATION_MINUTES` (1–10080; default 1440). Each user's incident count has a 10-minute cooldown and a 24-hour window; `:clear floods` clears tracked incidents.
 - `DUPLICATE_DETECTION_ENABLED=true` optionally flags repeated text in the configured group and stores deduplication fingerprints for up to 30 days.
-- `/sources` lists the MIT-compatible open-source projects whose behavior and architecture inform this implementation. GPL projects are not copied directly.
+- `:sources` lists the MIT-compatible open-source projects whose behavior and architecture inform this implementation. GPL projects are not copied directly.
 - `CAPTCHA_ENABLED=true` optionally enables an arithmetic CAPTCHA for new configured-group members. It is disabled by default; set `CAPTCHA_TTL_SECONDS` from 30 to 3600 to change the deadline.
-- `/dashboard` gives allowlisted operators an inline private-chat view of dedupe counts, warning records, flood strikes, and Gemini budget usage.
-- `/tickets` lists saved support requests. Operators can assign a ticket to themselves or mark it resolved from inline buttons.
-- `/status`, `/budget`, and `/clear` expose persistent dedupe, warning, game, flood-strike, and Gemini-budget state to allowlisted administrators.
-- `/privacy` explains provider routing, support-ticket handling, and moderation logs to users.
+- `:dashboard` gives allowlisted operators an inline private-chat view of dedupe counts, warning records, flood strikes, and Gemini budget usage.
+- `:tickets` lists saved support requests. Operators can assign a ticket to themselves or mark it resolved from inline buttons.
+- `:status`, `:budget`, and `:clear` expose persistent dedupe, warning, game, flood-strike, and Gemini-budget state to allowlisted administrators.
+- `:privacy` explains provider routing, support-ticket handling, and moderation logs to users.
 - Per-process limit of five combined AI requests and support tickets per Telegram user per minute to reduce spam and accidental provider-cost spikes. The limit resets on restart and is not shared across multiple server instances.
 - Optional authenticated integration API for submitting support requests from other services; it has no moderation or arbitrary-command endpoint.
 - Public moderation action announcements in the group and structured server logs; no external profile scraping.
@@ -54,7 +56,7 @@ Moderation requires the bot to be a Telegram administrator. Each operator must b
 
    It asks for the BotFather token, Gemini API key, your numeric Telegram user ID, and the negative ID of the moderation group. It generates a webhook secret, starts a temporary Cloudflare tunnel, writes `.env`, and launches the bot. Secrets are entered at the terminal and stay in the local `.env`; do not share or commit that file. Keep the setup window open during testing; `Ctrl+C` stops both the bot and the tunnel. If `.env` already exists, the script asks before replacing it.
 
-5. Add the bot to your group and grant it administrator status with “Ban users”; grant “Delete messages” to enable `/delete`. Each operator must also be a group administrator with the corresponding right. Start a private chat with the bot using `/start` so it can message you.
+5. Add the bot to your group and grant it administrator status with “Ban users”; grant “Delete messages” to enable `:delete`. Each operator must also be a group administrator with the corresponding right. Start a private chat with the bot using `/start` so it can message you.
 
 For manual setup instead, copy `.env.example` to `.env`, fill in the required values, start your own public HTTPS tunnel to port 8080, then run:
 
@@ -64,11 +66,11 @@ For manual setup instead, copy `.env.example` to `.env`, fill in the required va
 
 The bot itself runs on Node.js and has no npm dependencies to install. On startup it registers its webhook with Telegram. Telegram cannot send webhooks to `localhost`; the tunnel provides the public HTTPS address. The service listens on `PORT` (8080 by default); `GET /health` is the health check.
 
-The moderation panel is a fixed list of Telegram bot commands, not a shell. It does not execute arbitrary terminal input, fetch dossiers from open APIs, or correlate users across external services. `/user` only shows Telegram profile fields and membership status returned by Telegram for that group.
+The moderation panel is a fixed list of bot commands, not a shell. It does not execute arbitrary terminal input, fetch dossiers from open APIs, or correlate users across external services. `:user` only shows Telegram profile fields and membership status returned by Telegram for that group.
 
 The Mafia game engine is adapted from the MIT-licensed [Party Helper](https://github.com/KROWIEL/party-helper-bot); attribution and license text are in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md). Game roles and action prompts are sent only in private chats. Telegram bots cannot start a private conversation, so players need to open the bot and send `/start` before the host starts a game.
 
-Edit `settings.json` to customize the welcome text, menu labels, and public response commands. A custom command has a lowercase `name`, a short `description`, and a plain-text `response`; set `buttonLabel` to bind it to a home-menu button (up to 8 buttons). Users can discover commands with `/commands` and see them in Telegram's command menu. These are static responses, not executable scripts. Restart the service after editing. Successful moderation actions are announced in the configured group with the moderator and affected Telegram ID so members can see what happened. Telegram shows moderation commands only in the configured group. `/privacy` describes what the service sends to AI providers, configured support admins, and operational logs.
+Edit `settings.json` to customize the welcome text, menu labels, and public response commands. A custom command has a lowercase `name`, a short `description`, and a plain-text `response`; set `buttonLabel` to bind it to a home-menu button (up to 8 buttons). Users can discover commands with `:commands`; Telegram's command menu uses slash syntax. These are static responses, not executable scripts. Restart the service after editing. Successful moderation actions are announced in the configured group with the moderator and affected Telegram ID so members can see what happened. Telegram shows moderation commands only in the configured group. `:privacy` describes what the service sends to AI providers, configured support admins, and operational logs.
 
 ## Integration API
 
@@ -93,8 +95,8 @@ The public OpenAPI 3.1 specification is available at `GET /api/v1/openapi.json`,
 ## Configure providers
 
 - **Gemini:** set `GEMINI_API_KEY` and optionally `GEMINI_MODEL`. Requests use Google's Generative Language API.
-- **Hugging Face Spaces:** set `HF_SPACE_API_URL` to the Space's Gradio API endpoint (including its API name, e.g. `/gradio_api/call/predict`). The Space must accept one string input and return a text output. Set `HF_TOKEN` only for private Spaces. `/ask` uses Gemini when configured, otherwise the Space; `/hf` explicitly selects the Space.
-- **Iris Connect (optional):** connect this bot using Iris's supported flow, then set `IRIS_BOT_ID` and `IRIS_API_TOKEN` as secrets. `/irischeck <user_id>` calls only the documented `user_info/spam` endpoint and shows the `spam`, `scam`, and `ignore` flags. A spam/scam result only opens a human-confirmed ban prompt; it is a signal, not proof, and never auto-bans. The actual ban uses this bot's Telegram admin rights. The public [Iris API specification](https://github.com/lukinism/iris-api-spec) documents no moderation-ban endpoint; the [Iris command list](https://teletype.in/@iris_cm/commands) describes commands an administrator can use directly in chat. The bot does not impersonate an administrator or send commands as a user. Set `IRIS_BOT_URL` separately if you want an “Open Iris” link.
+- **Hugging Face Spaces:** set `HF_SPACE_API_URL` to the Space's Gradio API endpoint (including its API name, e.g. `/gradio_api/call/predict`). The Space must accept one string input and return a text output. Set `HF_TOKEN` only for private Spaces. `:ask` uses Gemini when configured, otherwise the Space; `:hf` explicitly selects the Space.
+- **Iris Connect (optional):** connect this bot using Iris's supported flow, then set `IRIS_BOT_ID` and `IRIS_API_TOKEN` as secrets. `:irischeck <user_id>` calls only the documented `user_info/spam` endpoint and shows the `spam`, `scam`, and `ignore` flags. A spam/scam result only opens a human-confirmed ban prompt; it is a signal, not proof, and never auto-bans. The actual ban uses this bot's Telegram admin rights. The public [Iris API specification](https://github.com/lukinism/iris-api-spec) documents no moderation-ban endpoint; the [Iris command list](https://teletype.in/@iris_cm/commands) describes commands an administrator can use directly in chat. The bot does not impersonate an administrator or send commands as a user. Set `IRIS_BOT_URL` separately if you want an “Open Iris” link.
 
 ## Deploy to Render Free
 
