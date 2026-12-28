@@ -10,7 +10,11 @@ Moderation requires the bot to be a Telegram administrator. Each operator must b
 - Localized menus, support replies, privacy notices, and command descriptions for Russian, English, Spanish, Chinese, Hindi, Arabic, Portuguese, French, German, Japanese, Indonesian, Bengali, Turkish, and Urdu. The bot uses the Telegram profile language and falls back to English; AI replies are prompted in that language.
 - Administrator-authored custom command descriptions and responses remain unchanged and are not automatically translated.
 - `:panel` and inline menus with configurable quick buttons and command shortcuts.
+- The community rules page is served at `/rules` (and `/`) with a responsive table of contents; `:rules` and its menu button include the public page link when a webhook/public URL is configured.
+- The public runtime statistics dashboard is served at `/stats` and can be linked in Telegram with `:stats`; `/api/stats` returns process uptime, memory, and aggregate update/message/button counts since restart, not message content, user IDs, tickets, or moderation data.
 - `:games` and `:roulette` for a no-stakes number wheel; the game runs in this bot and needs no other bot.
+- `:dice`, `:darts`, `:football`, `:basketball`, and `:bowling` use Telegram's built-in animations. They work from the mini-games buttons or as commands, with no stakes, external GIF files, or extra dependencies.
+- `:rps` starts a quick rock-paper-scissors round against the bot with inline choice buttons.
 - `:mafia` starts a group Mafia lobby for 5–20 players, with private roles/actions, voting, and persistent session state. Every player must open the bot privately with `/start` before the host starts the game; `:mafia end` lets the host finish it.
 - `:party` (or `:quiz`) opens a group party-quiz lobby. The host can set the player cap (2–20) and choose 3, 5, or 10 rounds; participants answer with group buttons, and the host can reveal a round early or move on. Only one active game is allowed per group at a time.
 - `:command` is the preferred chat syntax for every built-in and custom command. Minecraft-style `:minecraft:command` and `/minecraft:command` also work. Standard `/command` remains supported and is required by Telegram's command menu. In groups, colon aliases require the bot to receive regular messages; disable privacy mode with BotFather or make the bot an administrator.
@@ -112,3 +116,5 @@ Build and deploy the container with Cloud Run, set the environment variables abo
 Tickets are delivered directly to admin DMs; no ticket database is required. Admins must start the bot privately before it can message them. Keep `ADMIN_IDS` restricted to trusted operators and configure only the intended group in `MODERATION_CHAT_ID`.
 
 Run the local unit tests with `npm test`.
+
+GitHub Actions runs the unit tests and builds the Docker image on pushes and pull requests targeting `main`. It does not ping or keep a Render service awake.

@@ -7,12 +7,17 @@ const RESERVED_COMMANDS = new Set([
   "ask",
   "ban",
   "budget",
+  "bowling",
+  "basketball",
   "clear",
   "dashboard",
+  "darts",
+  "dice",
   "tickets",
   "commands",
   "delete",
   "games",
+  "football",
   "help",
   "hf",
   "irischeck",
@@ -26,8 +31,10 @@ const RESERVED_COMMANDS = new Set([
   "quiz",
   "report",
   "roulette",
+  "rps",
   "start",
   "sources",
+  "stats",
   "status",
   "unban",
   "user",
@@ -175,6 +182,7 @@ export function loadConfig(env = process.env, settings = loadSettings()) {
   if (explicitWebhookUrl && !explicitWebhookUrl.endsWith("/telegram/webhook")) {
     throw new Error("WEBHOOK_URL must end in /telegram/webhook");
   }
+  const publicBaseUrl = renderUrl ?? (webhookUrl ? new URL(webhookUrl).origin : null);
 
   const webhookSecret =
     env.WEBHOOK_SECRET?.trim() ||
@@ -267,6 +275,8 @@ export function loadConfig(env = process.env, settings = loadSettings()) {
     moderationChatId,
     port,
     renderUrl,
+    rulesPageUrl: publicBaseUrl ? `${publicBaseUrl}/rules` : null,
+    statsPageUrl: publicBaseUrl ? `${publicBaseUrl}/stats` : null,
     statePath: env.STATE_PATH?.trim() || "state.json",
     webhookSecret,
     webhookUrl,

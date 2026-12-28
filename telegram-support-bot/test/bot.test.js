@@ -12,13 +12,14 @@ import {
   spinRoulette,
 } from "../src/bot.js";
 import { loadConfig, parseAdminIds } from "../src/config.js";
-import { localeFor } from "../src/i18n.js";
+import { localeFor, SUPPORTED_LANGUAGES, translate } from "../src/i18n.js";
 import { getSourceCatalogSummary, SOURCE_CATALOG } from "../src/source-catalog.js";
 import { partyQuestion } from "../src/party.js";
 
 function createMafiaHarness(failPrivateChatId = null) {
   const sent = [];
   const edits = [];
+  const diceRolls = [];
   const games = new Map();
   const partyGames = new Map();
   let updateId = 7000;
@@ -39,6 +40,7 @@ function createMafiaHarness(failPrivateChatId = null) {
   const telegram = {
     answerCallbackQuery: async () => {},
     editMessageText: async (...args) => edits.push(args),
+    sendDice: async (...args) => diceRolls.push(args),
     sendMessage: async (chatId, text, replyMarkup) => {
       if (chatId === failPrivateChatId) throw new Error("Bot cannot message this user");
       sent.push({ chatId, text, replyMarkup });
@@ -58,19 +60,24 @@ function createMafiaHarness(failPrivateChatId = null) {
     const gameId = partyGames.get(String(chatId))?.gameId;
     return `party:${chatId}:${gameId}:${action}${value === undefined ? "" : `:${value}`}`;
   }
-  async function callback(userId, data, chat = { id: -100123, type: "supergroup" }) {
+  async function callback(
+    userId,
+    data,
+    chat = { id: -100123, type: "supergroup" },
+    languageCode,
+  ) {
     updateId += 1;
     await handleUpdate({
       update_id: updateId,
       callback_query: {
         id: `mafia-${updateId}`,
         data,
-        from: { id: userId },
+        from: { id: userId, language_code: languageCode },
         message: { chat, message_id: 100 },
       },
     });
   }
-  return { actionData, callback, edits, games, handleUpdate, partyActionData, partyGames, sent };
+  return { actionData, callback, diceRolls, edits, games, handleUpdate, partyActionData, partyGames, sent };
 }
 
 test("ticket queue exposes start and resolve actions", () => {
@@ -242,6 +249,79 @@ test("party quiz callbacks are bound to the original group and session", async (
   });
   await harness.callback(2, `party:${chatId}:${oldGameId}:join`);
   assert.equal(harness.partyGames.get(String(chatId)).players.length, 1);
+});
+
+test("animated game commands and buttons use Telegram dice animations", async () => {
+  const harness = createMafiaHarness();
+  const games = [
+    ["dice", "🎲"],
+    ["darts", "🎯"],
+    ["football", "⚽"],
+    ["basketball", "🏀"],
+    ["bowling", "🎳"],
+  ];
+  for (const [index, [name]] of games.entries()) {
+    await harness.handleUpdate({
+      update_id: 7480 + index,
+      message: {
+        chat: { id: 1, type: "private" },
+        from: { id: 1 },
+        text: index === 0 ? ":minecraft:dice" : `:${name}`,
+      },
+    });
+    await harness.callback(1, name, { id: 1, type: "private" });
+  }
+  assert.deepEqual(
+    harness.diceRolls,
+    games.flatMap(([name, emoji]) => [[1, emoji], [1, emoji]]),
+  );
+});
+
+test("rock-paper-scissors offers choices and returns a localized result", async () => {
+  const harness = createMafiaHarness();
+  await harness.handleUpdate({
+    update_id: 7488,
+    message: {
+      chat: { id: 1, type: "private" },
+      from: { id: 1, language_code: "ru" },
+      text: ":minecraft:rps",
+    },
+  });
+  const prompt = harness.sent.at(-1);
+  assert.match(prompt.text, /Выбери:/);
+  assert.deepEqual(
+    prompt.replyMarkup.inline_keyboard[0].map((button) => button.callback_data),
+    ["rps:rock", "rps:paper", "rps:scissors"],
+  );
+  await harness.callback(1, "rps:rock", { id: 1, type: "private" }, "ru");
+  assert.match(harness.sent.at(-1).text, /🪨 против .+ — (Ты победил!|Ты проиграл\.|Ничья!)/);
+});
+
+test("stats command links to the public dashboard when a URL is configured", async () => {
+  const sent = [];
+  const telegram = {
+    answerCallbackQuery: async () => {},
+    sendMessage: async (chatId, text) => sent.push({ chatId, text }),
+  };
+  const handleUpdate = createUpdateHandler(
+    telegram,
+    {},
+    {
+      adminIds: new Set(),
+      customCommands: [],
+      moderationChatId: "-100123",
+      statsPageUrl: "https://example.com/stats",
+    },
+  );
+  await handleUpdate({
+    update_id: 7489,
+    message: {
+      chat: { id: 1, type: "private" },
+      from: { id: 1 },
+      text: ":minecraft:stats",
+    },
+  });
+  assert.deepEqual(sent, [{ chatId: 1, text: "https://example.com/stats" }]);
 });
 
 test("colon-prefixed help and Minecraft namespace commands work", async () => {
@@ -478,6 +558,30 @@ test("Telegram language codes normalize to supported locales with English fallba
   assert.equal(localeFor("pt_BR"), "pt");
   assert.equal(localeFor("xx-YY"), "en");
   assert.equal(localeFor(undefined), "en");
+});
+
+test("mini-game labels and no-stakes prompt are localized for every supported language", () => {
+  for (const locale of SUPPORTED_LANGUAGES) {
+    if (locale === "en") continue;
+    for (const key of [
+      "gamesPrompt",
+      "diceButton",
+      "dartsButton",
+      "footballButton",
+      "basketballButton",
+      "bowlingButton",
+      "rpsButton",
+      "rpsPrompt",
+      "rpsWon",
+      "rpsLost",
+      "rpsDraw",
+      "rpsResult",
+      "statsButton",
+      "statsUnavailable",
+    ]) {
+      assert.notEqual(translate(locale, key), translate("en", key), `${locale}:${key}`);
+    }
+  }
 });
 
 test("AI and support requests are limited per Telegram user", async () => {
@@ -764,6 +868,7 @@ test("custom commands publish configured responses in private chat and the confi
     adminIds: new Set(["111"]),
     customCommands: [{ name: "rules", description: "Правила дома", response: "Текст правил дома." }],
     moderationChatId: "-100123",
+    rulesPageUrl: "https://example.com/rules",
     welcomeText: "Welcome",
   };
   const handleUpdate = createUpdateHandler(telegram, { ask: async () => ({ text: "" }) }, config);
@@ -782,9 +887,9 @@ test("custom commands publish configured responses in private chat and the confi
   });
 
   assert.deepEqual(sent.map((entry) => entry.text), [
-    "Текст правил дома.",
-    "Текст правил дома.",
-    "Текст правил дома.",
+    "Текст правил дома.\n\nПолная версия правил: https://example.com/rules",
+    "Текст правил дома.\n\nПолная версия правил: https://example.com/rules",
+    "Текст правил дома.\n\nПолная версия правил: https://example.com/rules",
   ]);
 });
 
@@ -840,6 +945,17 @@ test("Telegram command menus separate private and group moderation commands", ()
 
   assert.ok(menus.private.some((command) => command.command === "rules"));
   assert.ok(menus.group.some((command) => command.command === "rules"));
+  assert.ok(menus.private.some((command) => command.command === "dice"));
+  assert.ok(menus.group.some((command) => command.command === "darts"));
+  assert.ok(menus.private.some((command) => command.command === "football"));
+  assert.ok(menus.group.some((command) => command.command === "basketball"));
+  assert.ok(menus.group.some((command) => command.command === "bowling"));
+  assert.ok(menus.private.some((command) => command.command === "rps"));
+  assert.ok(menus.group.some((command) => command.command === "rps"));
+  assert.ok(menus.private.some((command) => command.command === "stats"));
+  assert.ok(menus.group.some((command) => command.command === "stats"));
+  assert.equal(new Set(menus.private.map(({ command }) => command)).size, menus.private.length);
+  assert.equal(new Set(menus.group.map(({ command }) => command)).size, menus.group.length);
   assert.ok(menus.group.some((command) => command.command === "ban"));
   assert.ok(menus.group.some((command) => command.command === "mafia"));
   assert.ok(menus.group.some((command) => command.command === "party"));
@@ -1152,9 +1268,13 @@ test("configuration derives a Render webhook and supports polling", () => {
     RENDER_EXTERNAL_URL: "https://spyders-chat.onrender.com",
   });
   assert.equal(render.webhookUrl, "https://spyders-chat.onrender.com/telegram/webhook");
+  assert.equal(render.rulesPageUrl, "https://spyders-chat.onrender.com/rules");
+  assert.equal(render.statsPageUrl, "https://spyders-chat.onrender.com/stats");
   assert.match(render.webhookSecret, /^[A-Fa-f0-9]{40}$/);
 
   const polling = loadConfig(base);
   assert.equal(polling.webhookUrl, null);
   assert.equal(polling.webhookSecret, null);
+  assert.equal(polling.rulesPageUrl, null);
+  assert.equal(polling.statsPageUrl, null);
 });

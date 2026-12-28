@@ -22,6 +22,14 @@ const MAX_MESSAGE_LENGTH = 3900;
 const REQUEST_WINDOW_MS = 60_000;
 const MAX_REQUESTS_PER_WINDOW = 5;
 const MAX_TRACKED_REQUESTERS = 10_000;
+const ANIMATED_GAMES = {
+  basketball: "🏀",
+  bowling: "🎳",
+  darts: "🎯",
+  dice: "🎲",
+  football: "⚽",
+};
+const RPS_CHOICES = ["rock", "paper", "scissors"];
 const pendingAction = new Map();
 const pendingModerationAction = new Map();
 const requestAttempts = new Map();
@@ -166,9 +174,40 @@ function gamesKeyboard(locale) {
   return {
     inline_keyboard: [
       [{ text: translate(locale, "rouletteButton"), callback_data: "roulette" }],
+      [
+        { text: translate(locale, "diceButton"), callback_data: "dice" },
+        { text: translate(locale, "dartsButton"), callback_data: "darts" },
+      ],
+      [
+        { text: translate(locale, "footballButton"), callback_data: "football" },
+        { text: translate(locale, "basketballButton"), callback_data: "basketball" },
+      ],
+      [{ text: translate(locale, "bowlingButton"), callback_data: "bowling" }],
+      [{ text: translate(locale, "rpsButton"), callback_data: "rps" }],
       [{ text: translate(locale, "homeButton"), callback_data: "home" }],
     ],
   };
+}
+
+function rpsKeyboard(locale) {
+  return {
+    inline_keyboard: [[
+      { text: "🪨", callback_data: "rps:rock" },
+      { text: "📄", callback_data: "rps:paper" },
+      { text: "✂️", callback_data: "rps:scissors" },
+    ]],
+  };
+}
+
+function playRockPaperScissors(playerChoice, locale) {
+  const botChoice = RPS_CHOICES[randomInt(RPS_CHOICES.length)];
+  const difference = (RPS_CHOICES.indexOf(playerChoice) - RPS_CHOICES.indexOf(botChoice) + 3) % 3;
+  const outcome = difference === 0 ? "rpsDraw" : difference === 1 ? "rpsWon" : "rpsLost";
+  return translate(locale, "rpsResult", {
+    player: { rock: "🪨", paper: "📄", scissors: "✂️" }[playerChoice],
+    bot: { rock: "🪨", paper: "📄", scissors: "✂️" }[botChoice],
+    outcome: translate(locale, outcome),
+  });
 }
 
 async function sendRouletteResult(telegram, chatId, locale) {
@@ -308,7 +347,14 @@ function formatCommandList(config, chatType, locale) {
         [":menu", translate(locale, "helpMenu")],
         [":dashboard", "панель оператора"],
         [":tickets", "очередь заявок"],
+        [":stats", translate(locale, "statsButton")],
         [":games", translate(locale, "gamesPrompt")],
+        [":dice", translate(locale, "diceButton")],
+        [":darts", translate(locale, "dartsButton")],
+        [":football", translate(locale, "footballButton")],
+        [":basketball", translate(locale, "basketballButton")],
+        [":bowling", translate(locale, "bowlingButton")],
+        [":rps", translate(locale, "rpsButton")],
       ]
     : [
         [":modhelp", translate(locale, "groupModHelp")],
@@ -324,8 +370,15 @@ function formatCommandList(config, chatType, locale) {
         [":mafia", "создать игру «Мафия» в группе"],
         [":party", "создать пати-лобби с настройками и квизом"],
         [":quiz", "то же, что :party"],
+        [":dice", translate(locale, "diceButton")],
+        [":darts", translate(locale, "dartsButton")],
+        [":football", translate(locale, "footballButton")],
+        [":basketball", translate(locale, "basketballButton")],
+        [":bowling", translate(locale, "bowlingButton")],
+        [":rps", translate(locale, "rpsButton")],
         ...(config.irisBotId ? [[":irischeck <user_id>", translate(locale, "groupIris")]] : []),
         [":games", translate(locale, "gamesPrompt")],
+        [":stats", translate(locale, "statsButton")],
       ];
   return [
     translate(locale, "commandsTitle"),
@@ -390,6 +443,7 @@ export function getCommandMenus(config, locale = "en") {
       { command: "sources", description: "Open-source components and licenses" },
       { command: "dashboard", description: "Панель оператора" },
       { command: "tickets", description: "Очередь заявок" },
+      { command: "stats", description: translate(locale, "statsButton") },
       { command: "menu", description: translate(locale, "helpMenu") },
       { command: "panel", description: translate(locale, "helpMenu") },
       { command: "ask", description: translate(locale, "askButton") },
@@ -397,6 +451,12 @@ export function getCommandMenus(config, locale = "en") {
       { command: "report", description: translate(locale, "reportButton") },
       { command: "games", description: translate(locale, "gamesButton") },
       { command: "roulette", description: translate(locale, "rouletteButton") },
+      { command: "dice", description: translate(locale, "diceButton") },
+      { command: "darts", description: translate(locale, "dartsButton") },
+      { command: "football", description: translate(locale, "footballButton") },
+      { command: "basketball", description: translate(locale, "basketballButton") },
+      { command: "bowling", description: translate(locale, "bowlingButton") },
+      { command: "rps", description: translate(locale, "rpsButton") },
       { command: "commands", description: translate(locale, "commandsTitle") },
       { command: "privacy", description: translate(locale, "privacyButton") },
       { command: "status", description: "Состояние бота" },
@@ -420,9 +480,16 @@ export function getCommandMenus(config, locale = "en") {
       { command: "party", description: "Создать лобби группового квиза" },
       { command: "quiz", description: "Открыть пати-квиз" },
       { command: "commands", description: translate(locale, "commandsTitle") },
+      { command: "stats", description: translate(locale, "statsButton") },
       { command: "privacy", description: translate(locale, "privacyButton") },
       { command: "games", description: translate(locale, "gamesButton") },
       { command: "roulette", description: translate(locale, "rouletteButton") },
+      { command: "dice", description: translate(locale, "diceButton") },
+      { command: "darts", description: translate(locale, "dartsButton") },
+      { command: "football", description: translate(locale, "footballButton") },
+      { command: "basketball", description: translate(locale, "basketballButton") },
+      { command: "bowling", description: translate(locale, "bowlingButton") },
+      { command: "rps", description: translate(locale, "rpsButton") },
       ...customCommands,
     ],
   };
@@ -448,8 +515,25 @@ async function handleCustomCommand(telegram, message, config, locale) {
     );
     return true;
   }
+  if (name === "stats") {
+    await telegram.sendMessage(
+      message.chat.id,
+      config.statsPageUrl
+        ? config.statsPageUrl
+        : translate(locale, "statsUnavailable"),
+    );
+    return true;
+  }
+  if (name === "rps") {
+    await telegram.sendMessage(message.chat.id, translate(locale, "rpsPrompt"), rpsKeyboard(locale));
+    return true;
+  }
   if (name === "roulette") {
     await sendRouletteResult(telegram, message.chat.id, locale);
+    return true;
+  }
+  if (Object.hasOwn(ANIMATED_GAMES, name)) {
+    await telegram.sendDice(message.chat.id, ANIMATED_GAMES[name]);
     return true;
   }
   if (name === "privacy") {
@@ -467,7 +551,10 @@ async function handleCustomCommand(telegram, message, config, locale) {
   const customCommand = config.customCommands?.find((item) => item.name === name);
   if (!customCommand) return false;
 
-  await sendLongMessage(telegram, message.chat.id, customCommand.response);
+  const response = name === "rules" && config.rulesPageUrl
+    ? `${customCommand.response}\n\nПолная версия правил: ${config.rulesPageUrl}`
+    : customCommand.response;
+  await sendLongMessage(telegram, message.chat.id, response);
   return true;
 }
 
@@ -2046,8 +2133,22 @@ async function handleCallback(telegram, query, config) {
     await telegram.sendMessage(chat.id, translate(locale, "gamesPrompt"), gamesKeyboard(locale));
     return;
   }
+  if (query.data === "rps") {
+    await telegram.sendMessage(chat.id, translate(locale, "rpsPrompt"), rpsKeyboard(locale));
+    return;
+  }
+  if (query.data?.startsWith("rps:")) {
+    const playerChoice = query.data.slice("rps:".length);
+    if (!RPS_CHOICES.includes(playerChoice)) return;
+    await telegram.sendMessage(chat.id, playRockPaperScissors(playerChoice, locale));
+    return;
+  }
   if (query.data === "roulette") {
     await sendRouletteResult(telegram, chat.id, locale);
+    return;
+  }
+  if (Object.hasOwn(ANIMATED_GAMES, query.data)) {
+    await telegram.sendDice(chat.id, ANIMATED_GAMES[query.data]);
     return;
   }
   if (query.data === "commands") {
@@ -2070,7 +2171,10 @@ async function handleCallback(telegram, query, config) {
     const name = query.data.slice("custom:".length);
     const customCommand = config.customCommands?.find((item) => item.name === name);
     if (customCommand) {
-      await sendLongMessage(telegram, chat.id, customCommand.response);
+      const response = name === "rules" && config.rulesPageUrl
+        ? `${customCommand.response}\n\nПолная версия правил: ${config.rulesPageUrl}`
+        : customCommand.response;
+      await sendLongMessage(telegram, chat.id, response);
     }
     return;
   }

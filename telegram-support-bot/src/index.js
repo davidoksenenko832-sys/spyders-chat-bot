@@ -8,6 +8,8 @@ import { SUPPORTED_LANGUAGES } from "./i18n.js";
 import { createIrisService } from "./iris.js";
 import { createTelegramClient } from "./telegram.js";
 import { createStateStore } from "./state.js";
+import { handleRulesPage } from "./rules-page.js";
+import { createPublicStatsTracker, handleStatsRequest } from "./stats-page.js";
 
 const MAX_BODY_BYTES = 1_000_000;
 
@@ -90,8 +92,16 @@ async function main() {
     { ...config, botUserId: bot.id, botUsername: bot.username, stateStore: state },
     iris,
   );
+  const statsTracker = createPublicStatsTracker();
+  const handleTrackedUpdate = async (update) => {
+    await handleUpdate(update);
+    statsTracker.record(update);
+  };
 
   const server = createServer(async (request, response) => {
+    if (handleRulesPage(request, response)) return;
+    if (handleStatsRequest(request, response, statsTracker.snapshot())) return;
+
     if (request.method === "GET" && request.url === "/health") {
       response.writeHead(200, { "content-type": "text/plain" }).end("ok");
       return;
@@ -110,7 +120,7 @@ async function main() {
 
     try {
       const update = JSON.parse(await readBody(request));
-      await handleUpdate(update);
+      await handleTrackedUpdate(update);
       response.writeHead(200).end("ok");
     } catch (error) {
       console.error("Webhook update failed:", error.message);
@@ -126,7 +136,7 @@ async function main() {
         console.log(`${config.botName} (${bot.id}) listening with webhook on port ${config.port}`);
       } else {
         console.log(`${config.botName} (${bot.id}) listening with polling on port ${config.port}`);
-        runPolling(telegram, handleUpdate, stopSignal).catch((error) => {
+        runPolling(telegram, handleTrackedUpdate, stopSignal).catch((error) => {
           console.error("Polling stopped:", error.message);
           stopSignal.stopped = true;
         });

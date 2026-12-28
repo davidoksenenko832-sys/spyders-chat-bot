@@ -27,6 +27,28 @@ test("Telegram command registration passes a locale-specific language code", asy
   }
 });
 
+test("Telegram dice requests select the requested animated emoji", async () => {
+  const originalFetch = globalThis.fetch;
+  let request;
+  globalThis.fetch = async (url, options) => {
+    request = { url: String(url), body: JSON.parse(options.body) };
+    return new Response(JSON.stringify({ ok: true, result: { dice: { emoji: "🎯", value: 4 } } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const telegram = createTelegramClient("test-token");
+    const result = await telegram.sendDice(-100123, "🎯");
+    assert.match(request.url, /sendDice$/);
+    assert.deepEqual(request.body, { chat_id: -100123, emoji: "🎯" });
+    assert.equal(result.dice.value, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Telegram polling requests updates and can delete a webhook", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];

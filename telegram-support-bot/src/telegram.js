@@ -62,6 +62,8 @@ export function createTelegramClient(token) {
         text,
         ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       }),
+    sendDice: (chatId, emoji = "🎲") =>
+      call("sendDice", { chat_id: chatId, emoji }),
     setWebhook: (url, secret) =>
       call("setWebhook", {
         url,
