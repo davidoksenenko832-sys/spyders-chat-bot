@@ -55,6 +55,7 @@ export function handleStatsRequest(request, response, activity) {
     response.writeHead(200, {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      "access-control-allow-origin": "*",
       "x-content-type-options": "nosniff",
     });
     response.end(JSON.stringify(getPublicStats(Date.now(), activity)));

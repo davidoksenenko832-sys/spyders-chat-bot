@@ -41,6 +41,7 @@ test("public stats API exposes only process health and memory metrics", () => {
   assert.equal(result.status, 200);
   assert.equal(result.headers["content-type"], "application/json; charset=utf-8");
   assert.equal(result.headers["cache-control"], "no-store");
+  assert.equal(result.headers["access-control-allow-origin"], "*");
   const stats = JSON.parse(result.body);
   assert.deepEqual(Object.keys(stats), [
     "status",
