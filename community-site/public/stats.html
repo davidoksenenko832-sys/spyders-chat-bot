@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="Публичная статистика состояния Telegram-бота и его текущего процесса.">
+  <title>Статистика сервиса</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #101827;
+      --surface: #172235;
+      --text: #edf3fc;
+      --muted: #aab9cf;
+      --accent: #76e3c2;
+      --line: #30425b;
+      --good: #8ce2b0;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(ellipse at 85% 0%, #1d3b4c 0, transparent 38rem),
+        var(--bg);
+      color: var(--text);
+      font: 16px/1.6 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    a { color: var(--accent); }
+    .wrap { width: min(100% - 2rem, 940px); margin-inline: auto; }
+    header { padding: 4.5rem 0 2rem; }
+    .eyebrow { color: var(--accent); font-size: .82rem; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; }
+    h1 { margin: .55rem 0 .4rem; font-size: clamp(2.4rem, 7vw, 4rem); letter-spacing: -.05em; line-height: 1.08; }
+    .intro, .updated { color: var(--muted); }
+    .intro { max-width: 650px; margin: .8rem 0; font-size: 1.08rem; }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: .55rem;
+      margin-top: .8rem;
+      padding: .45rem .8rem;
+      border: 1px solid #32654d;
+      border-radius: 999px;
+      background: #19372b;
+      color: var(--good);
+      font-weight: 700;
+    }
+    .dot { width: .55rem; height: .55rem; border-radius: 50%; background: currentColor; box-shadow: 0 0 12px currentColor; }
+    .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; padding: 1.5rem 0; }
+    article {
+      min-height: 150px;
+      padding: 1.25rem;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: linear-gradient(145deg, var(--surface), #141e2e);
+    }
+    article h2 { margin: 0 0 .55rem; color: var(--muted); font-size: .95rem; font-weight: 600; }
+    .value { font-size: clamp(1.65rem, 4vw, 2.2rem); font-variant-numeric: tabular-nums; font-weight: 750; letter-spacing: -.035em; }
+    .detail { margin-top: .35rem; color: var(--muted); font-size: .9rem; }
+    .footnote { margin: .5rem 0 2rem; padding: 1rem 1.15rem; border-left: 3px solid var(--accent); border-radius: 0 12px 12px 0; background: var(--surface); color: var(--muted); }
+    .footnote p { margin: .2rem 0; }
+    footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; padding: 1.25rem 0 2.5rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
+    @media (max-width: 560px) {
+      header { padding-top: 3rem; }
+      .cards { grid-template-columns: 1fr; }
+      article { min-height: 125px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="wrap">
+    <div class="eyebrow">Публичная панель · Render</div>
+    <h1>Статистика сервиса</h1>
+    <p class="intro">Текущее состояние процесса бота. Данные обновляются автоматически; после перезапуска отсчёт времени работы начинается заново.</p>
+    <div class="status" id="status"><span class="dot" aria-hidden="true"></span><span id="statusText">Проверяем состояние…</span></div>
+  </header>
+
+  <main class="wrap">
+    <section class="cards" aria-label="Показатели сервиса">
+      <article>
+        <h2>Работает с момента запуска</h2>
+        <div class="value" id="uptime">—</div>
+        <div class="detail" id="started">Ожидание данных</div>
+      </article>
+      <article>
+        <h2>Память процесса</h2>
+        <div class="value" id="memory">—</div>
+        <div class="detail" id="heap">Ожидание данных</div>
+      </article>
+      <article>
+        <h2>Среда выполнения</h2>
+        <div class="value" id="node">—</div>
+        <div class="detail">Node.js</div>
+      </article>
+      <article>
+        <h2>Последняя проверка</h2>
+        <div class="value" id="checked">—</div>
+        <div class="detail">Автообновление каждые 15 секунд</div>
+      </article>
+      <article>
+        <h2>Обновлений обработано</h2>
+        <div class="value" id="updates">—</div>
+        <div class="detail">С начала текущего запуска</div>
+      </article>
+      <article>
+        <h2>Сообщения / нажатия кнопок</h2>
+        <div class="value" id="activity">—</div>
+        <div class="detail">Только агрегированные счётчики</div>
+      </article>
+    </section>
+
+    <aside class="footnote">
+      <p><strong>О приватности:</strong> эта открытая страница показывает только состояние процесса и использование памяти.</p>
+      <p>Она не раскрывает участников, сообщения, ID чатов, заявки, предупреждения или действия модерации. На бесплатном Render сервис может засыпать; показатель времени работы сбрасывается при новом запуске.</p>
+    </aside>
+  </main>
+
+  <footer class="wrap">
+    <span>Показатели только текущего процесса, не историческая аналитика Render.</span>
+    <a href="/rules">Правила сообщества</a>
+  </footer>
+
+  <script>
+    const formatDuration = (seconds) => {
+      const days = Math.floor(seconds / 86400);
+      const hours = Math.floor((seconds % 86400) / 3600);
+      const minutes = Math.floor((seconds % 3600) / 60);
+      const parts = [];
+      if (days) parts.push(`${days} д.`);
+      if (hours || days) parts.push(`${hours} ч.`);
+      parts.push(`${minutes} мин.`);
+      return parts.join(" ");
+    };
+
+    const formatBytes = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} МБ`;
+
+    async function refreshStats() {
+      const statusText = document.querySelector("#statusText");
+      try {
+        const response = await fetch("https://spyders-chat-bot.onrender.com/api/stats", { cache: "no-store" });
+        if (!response.ok) throw new Error("Stats request failed");
+        const stats = await response.json();
+        document.querySelector("#uptime").textContent = formatDuration(stats.uptimeSeconds);
+        document.querySelector("#started").textContent =
+          `Запуск: ${new Date(stats.startedAt).toLocaleString("ru-RU")}`;
+        document.querySelector("#memory").textContent = formatBytes(stats.memory.rssBytes);
+        document.querySelector("#heap").textContent =
+          `Память JavaScript: ${formatBytes(stats.memory.heapUsedBytes)} / ${formatBytes(stats.memory.heapTotalBytes)}`;
+        document.querySelector("#node").textContent = stats.nodeVersion;
+        document.querySelector("#checked").textContent =
+          new Date(stats.sampledAt).toLocaleTimeString("ru-RU");
+        document.querySelector("#updates").textContent =
+          stats.activity.updates.toLocaleString("ru-RU");
+        document.querySelector("#activity").textContent =
+          `${stats.activity.messages.toLocaleString("ru-RU")} / ${stats.activity.callbacks.toLocaleString("ru-RU")}`;
+        statusText.textContent = "Сервис отвечает";
+      } catch {
+        statusText.textContent = "Не удалось получить данные";
+      }
+    }
+
+    refreshStats();
+    window.setInterval(refreshStats, 15_000);
+  </script>
+</body>
+</html>

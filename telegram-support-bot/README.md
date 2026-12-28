@@ -12,6 +12,7 @@ Moderation requires the bot to be a Telegram administrator. Each operator must b
 - `:panel` and inline menus with configurable quick buttons and command shortcuts.
 - The community rules page is served at `/rules` (and `/`) with a responsive table of contents; `:rules` and its menu button include the public page link when a webhook/public URL is configured.
 - The public runtime statistics dashboard is served at `/stats` and can be linked in Telegram with `:stats`; `/api/stats` returns process uptime, memory, and aggregate update/message/button counts since restart, not message content, user IDs, tickets, or moderation data.
+- A standalone copy of the community rules and statistics site is in [`community-site/`](../community-site/). It can be deployed as a separate Render Static Site from this repository by setting its Root Directory to `community-site` and Publish Directory to `public`.
 - `:games` and `:roulette` for a no-stakes number wheel; the game runs in this bot and needs no other bot.
 - `:dice`, `:darts`, `:football`, `:basketball`, and `:bowling` use Telegram's built-in animations. They work from the mini-games buttons or as commands, with no stakes, external GIF files, or extra dependencies.
 - `:rps` starts a quick rock-paper-scissors round against the bot with inline choice buttons.
@@ -108,6 +109,8 @@ Create a Render Web Service from this repository using the Node Dockerfile. Set 
 Keep `FREE_MODE=true` and `GEMINI_DAILY_CAP` bounded to avoid unexpected paid usage. Telegram Bot API and the free AI/provider tiers remain sufficient for a small community bot; optional integrations stay off unless credentials are configured.
 
 Without an external or webhook URL, the bot starts a Telegram polling loop instead of a webhook. The free plan can sleep when idle, so polling or webhook restarts may miss updates briefly until the service becomes active again. State in `state.json` is ephemeral on ephemeral Render disks; use a persistent disk or external database for production warning history, flood strikes, and active games.
+
+To host the website separately, create a Render Static Site from this repository with Root Directory `community-site`, no build command, and Publish Directory `public`. It serves the rules at `/` and `/rules`, and statistics at `/stats`; the statistics page reads the bot's public aggregate API.
 
 ## Deploy to Google Cloud Run
 

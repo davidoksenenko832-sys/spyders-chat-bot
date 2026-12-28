@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: spyders-community-site
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: ./public
+    routes:
+      - type: rewrite
+        source: /rules
+        destination: /rules.html
+      - type: rewrite
+        source: /stats
+        destination: /stats.html
