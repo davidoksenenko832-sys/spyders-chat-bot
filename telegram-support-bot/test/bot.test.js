@@ -1272,6 +1272,11 @@ test("configuration requires an HTTPS webhook endpoint and an AI provider", () =
 
   assert.equal(loadConfig(base).port, 8080);
   assert.equal(loadConfig(base).freeMode, true);
+  assert.equal(loadConfig(base).geminiModel, "gemini-3.5-flash-lite");
+  assert.equal(
+    loadConfig({ ...base, GEMINI_MODEL: "gemini-2.5-flash" }).geminiModel,
+    "gemini-3.5-flash-lite",
+  );
   assert.equal(loadConfig(base).captchaEnabled, false);
   assert.equal(loadConfig(base).captchaTtlSeconds, 300);
   assert.equal(loadConfig(base).welcomeEnabled, false);

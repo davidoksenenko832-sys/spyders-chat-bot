@@ -99,7 +99,7 @@ The public OpenAPI 3.1 specification is available at `GET /api/v1/openapi.json`,
 
 ## Configure providers
 
-- **Gemini:** set `GEMINI_API_KEY` and optionally `GEMINI_MODEL`. Requests use Google's Generative Language API.
+- **Gemini:** set `GEMINI_API_KEY`; optional `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`. Requests use Google's Generative Language API.
 - **Hugging Face Spaces:** set `HF_SPACE_API_URL` to the Space's Gradio API endpoint (including its API name, e.g. `/gradio_api/call/predict`). The Space must accept one string input and return a text output. Set `HF_TOKEN` only for private Spaces. `:ask` uses Gemini when configured, otherwise the Space; `:hf` explicitly selects the Space.
 - **Iris Connect (optional):** connect this bot using Iris's supported flow, then set `IRIS_BOT_ID` and `IRIS_API_TOKEN` as secrets. `:irischeck <user_id>` calls only the documented `user_info/spam` endpoint and shows the `spam`, `scam`, and `ignore` flags. A spam/scam result only opens a human-confirmed ban prompt; it is a signal, not proof, and never auto-bans. The actual ban uses this bot's Telegram admin rights. The public [Iris API specification](https://github.com/lukinism/iris-api-spec) documents no moderation-ban endpoint; the [Iris command list](https://teletype.in/@iris_cm/commands) describes commands an administrator can use directly in chat. The bot does not impersonate an administrator or send commands as a user. Set `IRIS_BOT_URL` separately if you want an “Open Iris” link.
 

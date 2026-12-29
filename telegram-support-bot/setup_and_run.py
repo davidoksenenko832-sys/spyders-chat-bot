@@ -149,7 +149,7 @@ def main():
             "BOT_NAME": "Помощник ЖК",
             "WELCOME_TEXT": "",
             "GEMINI_API_KEY": gemini_key,
-            "GEMINI_MODEL": "gemini-2.5-flash",
+            "GEMINI_MODEL": "gemini-3.5-flash-lite",
             "HF_SPACE_API_URL": "",
             "HF_TOKEN": "",
             "INTEGRATION_API_TOKEN": "",

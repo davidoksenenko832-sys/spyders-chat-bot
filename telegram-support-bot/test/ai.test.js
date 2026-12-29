@@ -29,6 +29,21 @@ test("AI prompt includes the Telegram user's selected response language", async 
   }
 });
 
+test("Gemini HTTP errors identify the configured model", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("not found", { status: 404 });
+
+  try {
+    const ai = createAiService({
+      geminiApiKey: "test-key",
+      geminiModel: "retired-model",
+    });
+    await assert.rejects(ai.ask("Hello"), /Gemini model retired-model request failed with status 404/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("AI safety classification requires a valid allow/review JSON verdict", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () =>

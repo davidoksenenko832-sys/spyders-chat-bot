@@ -204,6 +204,11 @@ export function loadConfig(env = process.env, settings = loadSettings()) {
 
   const hfSpaceApiUrl = optionalHttpsUrl(env.HF_SPACE_API_URL, "HF_SPACE_API_URL");
   const geminiApiKey = env.GEMINI_API_KEY?.trim() || null;
+  const configuredGeminiModel = env.GEMINI_MODEL?.trim();
+  const geminiModel =
+    !configuredGeminiModel || configuredGeminiModel === "gemini-2.5-flash"
+      ? "gemini-3.5-flash-lite"
+      : configuredGeminiModel;
   const freeMode = (env.FREE_MODE ?? "true").trim().toLowerCase() !== "false";
   const geminiDailyCap = Number(env.GEMINI_DAILY_CAP ?? "100");
   if (!Number.isSafeInteger(geminiDailyCap) || geminiDailyCap < 0) {
@@ -263,7 +268,7 @@ export function loadConfig(env = process.env, settings = loadSettings()) {
     autoBanStrikes,
     autoBanDurationMinutes,
     freeMode,
-    geminiModel: env.GEMINI_MODEL?.trim() || "gemini-2.5-flash",
+    geminiModel,
     hfSpaceApiUrl,
     hfToken: env.HF_TOKEN?.trim() || null,
     irisBotUrl,

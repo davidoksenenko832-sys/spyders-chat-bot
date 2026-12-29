@@ -85,7 +85,7 @@ async function askGemini(config, prompt) {
     }),
     signal: AbortSignal.timeout(25_000),
   });
-  const text = extractText(await responseJson(response, "Gemini"));
+  const text = extractText(await responseJson(response, `Gemini model ${config.geminiModel}`));
   if (!text) throw new Error("Gemini returned no text");
   return text;
 }
