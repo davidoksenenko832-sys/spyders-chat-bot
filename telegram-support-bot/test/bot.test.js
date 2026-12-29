@@ -397,6 +397,33 @@ test("addressed slash and colon commands are not sent to AI message classificati
   assert.equal(classifications, 0);
 });
 
+test("public commands work in groups outside the configured moderation chat", async () => {
+  const sent = [];
+  const handleUpdate = createUpdateHandler(
+    { sendMessage: async (chatId, text) => sent.push({ chatId, text }) },
+    { classifyMessage: async () => assert.fail("Commands must not be classified as messages") },
+    {
+      adminIds: new Set(),
+      botUsername: "spyders_bot",
+      moderationChatId: "-100999",
+      customCommands: [],
+    },
+  );
+
+  await handleUpdate({
+    update_id: 7522,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 1 },
+      text: "/commands@spyders_bot",
+    },
+  });
+
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /\/party/);
+  assert.doesNotMatch(sent[0].text, /:ban/);
+});
+
 test("operator dashboard renders state and inline actions", () => {
   const text = formatDashboard({
     geminiDailyCap: 100,
@@ -971,13 +998,16 @@ test("open-source catalog contains six MIT-compatible sources", () => {
   assert.match(getSourceCatalogSummary(), /1inch\/shieldy/);
 });
 
-test("Telegram command menus separate private and group moderation commands", () => {
+test("Telegram command menus separate private, public group, and moderation commands", () => {
   const menus = getCommandMenus({
     customCommands: [{ name: "rules", description: "Правила дома" }],
   });
 
   assert.ok(menus.private.some((command) => command.command === "rules"));
   assert.ok(menus.group.some((command) => command.command === "rules"));
+  assert.ok(menus.publicGroup.some((command) => command.command === "commands"));
+  assert.ok(menus.publicGroup.some((command) => command.command === "party"));
+  assert.equal(menus.publicGroup.some((command) => command.command === "ban"), false);
   assert.ok(menus.private.some((command) => command.command === "dice"));
   assert.ok(menus.group.some((command) => command.command === "darts"));
   assert.ok(menus.private.some((command) => command.command === "football"));

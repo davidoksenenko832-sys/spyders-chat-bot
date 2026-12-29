@@ -22,6 +22,19 @@ const MAX_MESSAGE_LENGTH = 3900;
 const REQUEST_WINDOW_MS = 60_000;
 const MAX_REQUESTS_PER_WINDOW = 5;
 const MAX_TRACKED_REQUESTERS = 10_000;
+const PUBLIC_GROUP_COMMANDS = new Set([
+  "commands",
+  "dice",
+  "darts",
+  "football",
+  "games",
+  "privacy",
+  "rps",
+  "roulette",
+  "stats",
+  "basketball",
+  "bowling",
+]);
 const ANIMATED_GAMES = {
   basketball: "🏀",
   bowling: "🎳",
@@ -356,6 +369,23 @@ function formatCommandList(config, chatType, locale) {
         [":bowling", translate(locale, "bowlingButton")],
         [":rps", translate(locale, "rpsButton")],
       ]
+    : chatType === "public_group"
+      ? [
+          ["/commands", translate(locale, "helpCommands")],
+          ["/party", "создать пати-лобби с квизом"],
+          ["/quiz", "то же, что /party"],
+          ["/mafia", "создать игру «Мафия» в группе"],
+          ["/games", translate(locale, "gamesPrompt")],
+          ["/dice", translate(locale, "diceButton")],
+          ["/darts", translate(locale, "dartsButton")],
+          ["/football", translate(locale, "footballButton")],
+          ["/basketball", translate(locale, "basketballButton")],
+          ["/bowling", translate(locale, "bowlingButton")],
+          ["/rps", translate(locale, "rpsButton")],
+          ["/roulette", "запустить рулетку без ставок"],
+          ["/stats", translate(locale, "statsButton")],
+          ["/privacy", translate(locale, "helpPrivacy")],
+        ]
     : [
         [":modhelp", translate(locale, "groupModHelp")],
         [":modpanel", translate(locale, "groupModPanel")],
@@ -382,9 +412,13 @@ function formatCommandList(config, chatType, locale) {
       ];
   return [
     translate(locale, "commandsTitle"),
-    "Основной формат: :команда (например, :minecraft:party). Также работают /команда и /minecraft:команда.",
+    chatType === "public_group"
+      ? "В обычной группе используйте /команда; Telegram может не передать боту команды с двоеточием."
+      : "Основной формат: :команда (например, :minecraft:party). Также работают /команда и /minecraft:команда.",
     ...builtInCommands.map(([name, description]) => `${name} — ${description}`),
-    ...(config.customCommands ?? []).map(({ name, description }) => `:${name} — ${description}`),
+    ...(chatType === "public_group" ? [] : config.customCommands ?? []).map(
+      ({ name, description }) => `:${name} — ${description}`,
+    ),
   ].join("\n");
 }
 
@@ -492,21 +526,38 @@ export function getCommandMenus(config, locale = "en") {
       { command: "rps", description: translate(locale, "rpsButton") },
       ...customCommands,
     ],
+    publicGroup: [
+      { command: "commands", description: translate(locale, "commandsTitle") },
+      { command: "party", description: "Создать пати-квиз" },
+      { command: "quiz", description: "Открыть пати-квиз" },
+      { command: "mafia", description: "Начать игру «Мафия» в группе" },
+      { command: "games", description: translate(locale, "gamesButton") },
+      { command: "roulette", description: translate(locale, "rouletteButton") },
+      { command: "dice", description: translate(locale, "diceButton") },
+      { command: "darts", description: translate(locale, "dartsButton") },
+      { command: "football", description: translate(locale, "footballButton") },
+      { command: "basketball", description: translate(locale, "basketballButton") },
+      { command: "bowling", description: translate(locale, "bowlingButton") },
+      { command: "rps", description: translate(locale, "rpsButton") },
+      { command: "stats", description: translate(locale, "statsButton") },
+      { command: "privacy", description: translate(locale, "privacyButton") },
+    ],
   };
 }
 
 async function handleCustomCommand(telegram, message, config, locale) {
-  if (
-    message.chat.type !== "private" &&
-    String(message.chat.id) !== config.moderationChatId
-  ) {
-    return false;
-  }
-
   const command = parseCommand(message.text);
   if (!command) return false;
 
   const { name } = command;
+  const isModerationGroup = String(message.chat.id) === config.moderationChatId;
+  if (
+    message.chat.type !== "private" &&
+    !isModerationGroup &&
+    !PUBLIC_GROUP_COMMANDS.has(name)
+  ) {
+    return false;
+  }
   if (name === "games") {
     await telegram.sendMessage(
       message.chat.id,
@@ -540,11 +591,19 @@ async function handleCustomCommand(telegram, message, config, locale) {
     await sendLongMessage(telegram, message.chat.id, formatPrivacyNotice(config, locale));
     return true;
   }
-  if (name === "commands") {
+  if (name === "commands" || (name === "help" && message.chat.type !== "private")) {
     await sendLongMessage(
       telegram,
       message.chat.id,
-      formatCommandList(config, message.chat.type, locale),
+      formatCommandList(
+        config,
+        message.chat.type === "private"
+          ? "private"
+          : isModerationGroup
+            ? "group"
+            : "public_group",
+        locale,
+      ),
     );
     return true;
   }

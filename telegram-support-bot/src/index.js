@@ -72,14 +72,20 @@ async function main() {
   });
   const bot = await telegram.getMe();
   const commandMenus = getCommandMenus(config, "en");
-  await telegram.setMyCommands(commandMenus.private, { type: "default" });
+  await telegram.setMyCommands(commandMenus.private, { type: "all_private_chats" });
+  await telegram.setMyCommands(commandMenus.publicGroup, { type: "all_group_chats" });
   await telegram.setMyCommands(commandMenus.group, {
     type: "chat",
     chat_id: Number(config.moderationChatId),
   });
   for (const locale of SUPPORTED_LANGUAGES) {
     const localizedMenus = getCommandMenus(config, locale);
-    await telegram.setMyCommands(localizedMenus.private, { type: "default" }, locale);
+    await telegram.setMyCommands(localizedMenus.private, { type: "all_private_chats" }, locale);
+    await telegram.setMyCommands(
+      localizedMenus.publicGroup,
+      { type: "all_group_chats" },
+      locale,
+    );
     await telegram.setMyCommands(
       localizedMenus.group,
       { type: "chat", chat_id: Number(config.moderationChatId) },
