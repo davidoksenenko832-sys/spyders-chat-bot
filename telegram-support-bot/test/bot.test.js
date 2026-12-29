@@ -1024,10 +1024,68 @@ test("Telegram command menus separate private, public group, and moderation comm
   assert.ok(menus.group.some((command) => command.command === "party"));
   assert.ok(menus.group.some((command) => command.command === "quiz"));
   assert.ok(menus.group.some((command) => command.command === "warn"));
+  assert.ok(menus.group.some((command) => command.command === "poll"));
+  assert.ok(menus.group.some((command) => command.command === "pin"));
+  assert.ok(menus.group.some((command) => command.command === "unpin"));
   assert.equal(menus.private.some((command) => command.command === "ban"), false);
   assert.equal(menus.private.some((command) => command.command === "mafia"), false);
   const spanishMenus = getCommandMenus({ customCommands: [] }, "es");
   assert.match(spanishMenus.private.find((command) => command.command === "start").description, /¡Hola!/);
+});
+
+test("administration polls and pinning require allowlisting and Telegram rights", async () => {
+  const polls = [];
+  const pins = [];
+  const unpins = [];
+  const sent = [];
+  const telegram = {
+    getChatMember: async (_chatId, userId) => (
+      userId === 111
+        ? { status: "administrator", can_pin_messages: true }
+        : { status: "administrator", can_pin_messages: true }
+    ),
+    sendPoll: async (...args) => polls.push(args),
+    pinChatMessage: async (...args) => pins.push(args),
+    unpinChatMessage: async (...args) => unpins.push(args),
+    sendMessage: async (_chatId, text) => sent.push(text),
+  };
+  const handleUpdate = createUpdateHandler(telegram, {}, {
+    adminIds: new Set(["111"]),
+    botUserId: 999,
+    moderationChatId: "-100123",
+  });
+
+  await handleUpdate({
+    update_id: 7530,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 111 },
+      text: ":poll Когда собраться? | Сегодня | Завтра",
+    },
+  });
+  await handleUpdate({
+    update_id: 7531,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 111 },
+      text: ":pin",
+      reply_to_message: { message_id: 700 },
+    },
+  });
+  await handleUpdate({
+    update_id: 7532,
+    message: {
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 111 },
+      text: ":unpin",
+    },
+  });
+
+  assert.deepEqual(polls, [[-100123, "Когда собраться?", ["Сегодня", "Завтра"]]]);
+  assert.deepEqual(pins, [[-100123, 700]]);
+  assert.deepEqual(unpins, [[-100123, undefined]]);
+  assert.equal(sent.includes("Сообщение закреплено."), true);
+  assert.equal(sent.includes("Сообщение откреплено."), true);
 });
 
 test("moderator panel buttons collect an ID and still require explicit confirmation", async () => {

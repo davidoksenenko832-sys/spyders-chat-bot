@@ -389,6 +389,9 @@ function formatCommandList(config, chatType, locale) {
     : [
         [":modhelp", translate(locale, "groupModHelp")],
         [":modpanel", translate(locale, "groupModPanel")],
+        [":poll Вопрос | Вариант 1 | Вариант 2", "создать общий опрос"],
+        [":pin", "закрепить сообщение, на которое ответили"],
+        [":unpin", "открепить закреплённое сообщение"],
         [":ban <user_id>", translate(locale, "groupBan")],
         [":unban <user_id>", translate(locale, "groupUnban")],
         [":mute <user_id> <minutes>", translate(locale, "groupMute")],
@@ -501,6 +504,9 @@ export function getCommandMenus(config, locale = "en") {
     group: [
       { command: "modhelp", description: translate(locale, "groupModHelp") },
       { command: "modpanel", description: translate(locale, "groupModPanel") },
+      { command: "poll", description: "Создать опрос в группе" },
+      { command: "pin", description: "Закрепить ответное сообщение" },
+      { command: "unpin", description: "Открепить сообщение" },
       { command: "ban", description: translate(locale, "groupBan") },
       { command: "unban", description: translate(locale, "groupUnban") },
       { command: "mute", description: translate(locale, "groupMute") },
@@ -883,7 +889,7 @@ async function handleModerationCommand(telegram, message, config, iris) {
   if (!command) return false;
 
   const { name, argument } = command;
-  if (!["modhelp", "modpanel", "ban", "unban", "mute", "delete", "user", "warn", "warnings", "unwarn", "irischeck"].includes(name)) {
+  if (!["modhelp", "modpanel", "poll", "pin", "unpin", "ban", "unban", "mute", "delete", "user", "warn", "warnings", "unwarn", "irischeck"].includes(name)) {
     return false;
   }
 
@@ -893,13 +899,62 @@ async function handleModerationCommand(telegram, message, config, iris) {
       : "";
     await telegram.sendMessage(
       message.chat.id,
-      `Команды модератора:\n:ban <user_id>\n:unban <user_id>\n:mute <user_id> <минуты>\n:warn <user_id> [причина]\n:warnings <user_id>\n:unwarn <user_id>\n:delete — удалить сообщение, на которое вы ответили\n:user <user_id>${irisCommand}\nДоступны только в настроенной группе при наличии соответствующих прав Telegram.`,
+      `Команды модератора:\n:poll Вопрос | Вариант 1 | Вариант 2\n:pin — закрепить сообщение, на которое вы ответили\n:unpin — открепить закреплённое сообщение\n:ban <user_id>\n:unban <user_id>\n:mute <user_id> <минуты>\n:warn <user_id> [причина]\n:warnings <user_id>\n:unwarn <user_id>\n:delete — удалить сообщение, на которое вы ответили\n:user <user_id>${irisCommand}\nДоступны только в настроенной группе при наличии соответствующих прав Telegram.`,
     );
     return true;
   }
 
   if (!isAdmin(message.from.id, config.adminIds)) {
     await telegram.sendMessage(message.chat.id, "Команда доступна только администраторам поддержки.");
+    return true;
+  }
+
+  if (name === "poll") {
+    const parts = argument.split("|").map((part) => part.trim()).filter(Boolean);
+    if (parts.length < 3) {
+      await telegram.sendMessage(
+        message.chat.id,
+        "Использование: :poll Вопрос | Вариант 1 | Вариант 2",
+      );
+      return true;
+    }
+    const [question, ...options] = parts;
+    if (question.length > 300 || options.length > 10 || options.some((option) => option.length > 100)) {
+      await telegram.sendMessage(
+        message.chat.id,
+        "Вопрос до 300 символов, от 2 до 10 вариантов до 100 символов.",
+      );
+      return true;
+    }
+    await telegram.sendPoll(message.chat.id, question, options);
+    return true;
+  }
+
+  if (name === "pin" || name === "unpin") {
+    const actor = await telegram.getChatMember(message.chat.id, message.from.id);
+    if (!isTelegramAdmin(actor)) {
+      await telegram.sendMessage(message.chat.id, "Закреплять может только администратор Telegram этой группы.");
+      return true;
+    }
+    const botMember = await telegram.getChatMember(message.chat.id, config.botUserId);
+    if (!hasTelegramRight(botMember, "can_pin_messages")) {
+      await telegram.sendMessage(message.chat.id, "Боту нужно выдать право Telegram «Закреплять сообщения».");
+      return true;
+    }
+    if (name === "pin") {
+      if (!message.reply_to_message?.message_id) {
+        await telegram.sendMessage(message.chat.id, "Ответьте командой :pin на сообщение, которое нужно закрепить.");
+        return true;
+      }
+      await telegram.pinChatMessage(message.chat.id, message.reply_to_message.message_id);
+      await telegram.sendMessage(message.chat.id, "Сообщение закреплено.");
+    } else {
+      await telegram.unpinChatMessage(
+        message.chat.id,
+        message.reply_to_message?.message_id,
+      );
+      await telegram.sendMessage(message.chat.id, "Сообщение откреплено.");
+    }
     return true;
   }
 

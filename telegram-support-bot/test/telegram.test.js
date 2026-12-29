@@ -67,6 +67,33 @@ test("Telegram dice requests select the requested animated emoji", async () => {
   }
 });
 
+test("Telegram polls and pinned messages use the native Bot API", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body) });
+    return new Response(JSON.stringify({ ok: true, result: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const telegram = createTelegramClient("test-token");
+    await telegram.sendPoll(-100123, "Когда собраться?", ["Сегодня", "Завтра"]);
+    await telegram.pinChatMessage(-100123, 700);
+    await telegram.unpinChatMessage(-100123, 700);
+
+    assert.equal(calls[0].url.endsWith("/sendPoll"), true);
+    assert.deepEqual(calls[0].body.options, ["Сегодня", "Завтра"]);
+    assert.equal(calls[1].url.endsWith("/pinChatMessage"), true);
+    assert.equal(calls[1].body.message_id, 700);
+    assert.equal(calls[2].url.endsWith("/unpinChatMessage"), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Telegram polling requests updates and can delete a webhook", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];

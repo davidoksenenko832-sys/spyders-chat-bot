@@ -59,6 +59,25 @@ export function createTelegramClient(token) {
     getChatMember: (chatId, userId) =>
       call("getChatMember", { chat_id: chatId, user_id: userId }),
     getMe: () => call("getMe", {}),
+    sendPoll: (chatId, question, options) =>
+      call("sendPoll", {
+        chat_id: chatId,
+        question,
+        options,
+        is_anonymous: false,
+        allows_multiple_answers: false,
+      }),
+    pinChatMessage: (chatId, messageId) =>
+      call("pinChatMessage", {
+        chat_id: chatId,
+        message_id: messageId,
+        disable_notification: true,
+      }),
+    unpinChatMessage: (chatId, messageId) =>
+      call("unpinChatMessage", {
+        chat_id: chatId,
+        ...(messageId ? { message_id: messageId } : {}),
+      }),
     getUpdates: (offset) =>
       call("getUpdates", {
         offset,

@@ -23,6 +23,8 @@ Moderation requires the bot to be a Telegram administrator. Each operator must b
 - Admin replies to the ticket message are delivered to the ticket requester.
 - `:ban <user_id>`, `:unban <user_id>`, `:mute <user_id> <minutes>`, `:delete` (as a reply), and `:user <user_id>` in the configured group.
 - `:modpanel` opens an inline moderation console; selected actions still require typed input and a separate confirmation.
+- `:poll Вопрос | Вариант 1 | Вариант 2` creates a native Telegram poll with 2–10 options in the configured group.
+- `:pin` pins a message when the moderator replies to it; `:unpin` removes the active pinned message. The bot and operator need Telegram administrator pinning rights.
 - Ban, unban, mute, and delete ask the initiating moderator to confirm; permissions are rechecked when confirmed.
 - `:warn`, `:warnings`, and `:unwarn` provide a warning system. `AUTO_MUTE_ENABLED=true` optionally mutes on the third warning for 10 minutes.
 - `WELCOME_ENABLED=true` enables new-member greetings. `FLOOD_PROTECTION_ENABLED=true` enables deletion of messages exceeding five per 10 seconds.
