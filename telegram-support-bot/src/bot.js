@@ -1802,7 +1802,7 @@ async function handleMessage(telegram, ai, message, config, iris) {
     if (await handlePendingModerationInput(telegram, message, config, iris)) return;
     if (!(await handleModerationCommand(telegram, message, config, iris))) {
       const customHandled = await handleCustomCommand(telegram, message, config, locale);
-      if (!customHandled && ai.classifyMessage && message.text) {
+      if (!customHandled && ai.classifyMessage && message.text && !parseCommand(message.text)) {
         const addressedByReply =
           message.reply_to_message?.from?.id === config.botUserId;
         const addressedByName =

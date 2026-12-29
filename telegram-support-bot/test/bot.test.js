@@ -364,6 +364,39 @@ test("colon-prefixed help and Minecraft namespace commands work", async () => {
   assert.match(helpText, /:minecraft:party/);
 });
 
+test("addressed slash and colon commands are not sent to AI message classification", async () => {
+  let classifications = 0;
+  const handleUpdate = createUpdateHandler(
+    { sendMessage: async () => {} },
+    { classifyMessage: async () => {
+      classifications += 1;
+      return { verdict: "review", reply: "review" };
+    } },
+    {
+      adminIds: new Set(),
+      botUsername: "spyders_bot",
+      botUserId: 999,
+      moderationChatId: "-100123",
+    },
+  );
+
+  for (const [index, text] of [
+    [0, "/ask@spyders_bot помоги"],
+    [1, ":minecraft:ask@spyders_bot помоги"],
+  ]) {
+    await handleUpdate({
+      update_id: 7520 + index,
+      message: {
+        chat: { id: -100123, type: "supergroup" },
+        from: { id: 1 },
+        text,
+      },
+    });
+  }
+
+  assert.equal(classifications, 0);
+});
+
 test("operator dashboard renders state and inline actions", () => {
   const text = formatDashboard({
     geminiDailyCap: 100,
