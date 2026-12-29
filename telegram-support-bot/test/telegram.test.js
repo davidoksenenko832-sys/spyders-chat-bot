@@ -27,6 +27,24 @@ test("Telegram command registration passes a locale-specific language code", asy
   }
 });
 
+test("Telegram network errors include the transport code without exposing the bot token", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    const cause = new Error("temporary DNS failure");
+    cause.code = "EAI_AGAIN";
+    throw new TypeError("fetch failed", { cause });
+  };
+
+  try {
+    const telegram = createTelegramClient("sensitive-test-token");
+    await assert.rejects(telegram.getMe(), {
+      message: "Telegram getMe network request failed (EAI_AGAIN)",
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Telegram dice requests select the requested animated emoji", async () => {
   const originalFetch = globalThis.fetch;
   let request;

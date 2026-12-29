@@ -4,12 +4,21 @@ export function createTelegramClient(token) {
   const baseUrl = `${TELEGRAM_API}/bot${token}`;
 
   async function call(method, payload) {
-    const response = await fetch(`${baseUrl}/${method}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15_000),
-    });
+    let response;
+    try {
+      response = await fetch(`${baseUrl}/${method}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (error) {
+      const code = error?.cause?.code;
+      throw new Error(
+        `Telegram ${method} network request failed${code ? ` (${code})` : ""}`,
+        { cause: error },
+      );
+    }
 
     const result = await response.json();
     if (!response.ok || !result.ok) {
