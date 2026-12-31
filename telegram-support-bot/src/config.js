@@ -201,6 +201,26 @@ export function loadConfig(env = process.env, settings = loadSettings()) {
   if (integrationApiToken && !/^[A-Za-z0-9_-]{32,256}$/.test(integrationApiToken)) {
     throw new Error("INTEGRATION_API_TOKEN must be 32-256 URL-safe characters");
   }
+  let antifraudPagesOrigin = env.ANTIFRAUD_PAGES_ORIGIN?.trim()
+    || "https://davidoksenenko832-sys.github.io";
+  try {
+    const originUrl = new URL(antifraudPagesOrigin);
+    if (originUrl.protocol !== "https:" || originUrl.pathname !== "/") {
+      throw new Error("invalid");
+    }
+    antifraudPagesOrigin = originUrl.origin;
+  } catch {
+    throw new Error("ANTIFRAUD_PAGES_ORIGIN must be an HTTPS origin");
+  }
+  const clusterSalt = env.ANTIFRAUD_CLUSTER_SALT?.trim() || null;
+  if (clusterSalt && !/^[A-Za-z0-9_-]{32,256}$/.test(clusterSalt)) {
+    throw new Error("ANTIFRAUD_CLUSTER_SALT must be 32-256 URL-safe characters");
+  }
+  const turnstileSiteKey = env.TURNSTILE_SITE_KEY?.trim() || null;
+  const turnstileSecret = env.TURNSTILE_SECRET?.trim() || null;
+  if (Boolean(turnstileSiteKey) !== Boolean(turnstileSecret)) {
+    throw new Error("Set both TURNSTILE_SITE_KEY and TURNSTILE_SECRET");
+  }
 
   const hfSpaceApiUrl = optionalHttpsUrl(env.HF_SPACE_API_URL, "HF_SPACE_API_URL");
   const geminiApiKey = env.GEMINI_API_KEY?.trim() || null;
@@ -222,6 +242,7 @@ export function loadConfig(env = process.env, settings = loadSettings()) {
   const welcomeEnabled = booleanSetting(env, "WELCOME_ENABLED");
   const floodProtectionEnabled = booleanSetting(env, "FLOOD_PROTECTION_ENABLED");
   const duplicateDetectionEnabled = booleanSetting(env, "DUPLICATE_DETECTION_ENABLED");
+  const antiFraudEnabled = booleanSetting(env, "ANTI_FRAUD_ENABLED");
   const autoMuteEnabled = booleanSetting(env, "AUTO_MUTE_ENABLED");
   const autoBanEnabled = booleanSetting(env, "AUTO_BAN_ENABLED");
   const autoBanStrikes = Number(env.AUTO_BAN_STRIKES ?? "3");
@@ -263,6 +284,7 @@ export function loadConfig(env = process.env, settings = loadSettings()) {
     welcomeEnabled,
     floodProtectionEnabled,
     duplicateDetectionEnabled,
+    antiFraudEnabled,
     autoMuteEnabled,
     autoBanEnabled,
     autoBanStrikes,
@@ -275,6 +297,10 @@ export function loadConfig(env = process.env, settings = loadSettings()) {
     irisBotId,
     irisApiToken,
     integrationApiToken,
+    antifraudPagesOrigin,
+    antifraudClusterSalt: clusterSalt,
+    turnstileSiteKey,
+    turnstileSecret,
     customCommands: validatedSettings.customCommands,
     menuLabels: validatedSettings.menuLabels,
     moderationChatId,

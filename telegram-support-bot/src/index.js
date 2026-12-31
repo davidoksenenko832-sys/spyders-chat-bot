@@ -10,6 +10,7 @@ import { createTelegramClient } from "./telegram.js";
 import { createStateStore } from "./state.js";
 import { handleRulesPage } from "./rules-page.js";
 import { createPublicStatsTracker, handleStatsRequest } from "./stats-page.js";
+import { createAntiFraudApi } from "./antifraud-api.js";
 
 const MAX_BODY_BYTES = 1_000_000;
 
@@ -70,6 +71,13 @@ async function main() {
     readBody,
     stateStore: state,
   });
+  const handleAntiFraudRequest = createAntiFraudApi({
+    allowedOrigin: config.antifraudPagesOrigin,
+    clusterSalt: config.antifraudClusterSalt,
+    turnstileSiteKey: config.turnstileSiteKey,
+    turnstileSecret: config.turnstileSecret,
+    readBody,
+  });
   const bot = await telegram.getMe();
   const commandMenus = getCommandMenus(config, "en");
   await telegram.setMyCommands(commandMenus.private, { type: "all_private_chats" });
@@ -113,6 +121,7 @@ async function main() {
       return;
     }
 
+    if (await handleAntiFraudRequest(request, response)) return;
     if (await handleIntegrationRequest(request, response)) return;
 
     if (request.method !== "POST" || request.url !== "/telegram/webhook") {

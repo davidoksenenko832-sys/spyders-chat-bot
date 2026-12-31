@@ -30,6 +30,7 @@ Moderation requires the bot to be a Telegram administrator. Each operator must b
 - `WELCOME_ENABLED=true` enables new-member greetings. `FLOOD_PROTECTION_ENABLED=true` enables deletion of messages exceeding five per 10 seconds.
 - Optional flood auto-ban: when enabled, repeated flood incidents can trigger a temporary ban. It is disabled by default, applies only in the configured group, skips allowlisted operators and Telegram group admins, and requires the bot's live ban permission. It uses no AI decisions. Configure `AUTO_BAN_ENABLED=true`, `AUTO_BAN_STRIKES` (2–10 incidents; default 3), and `AUTO_BAN_DURATION_MINUTES` (1–10080; default 1440). Each user's incident count has a 10-minute cooldown and a 24-hour window; `:clear floods` clears tracked incidents.
 - `DUPLICATE_DETECTION_ENABLED=true` optionally flags repeated text in the configured group and stores deduplication fingerprints for up to 30 days.
+- `ANTI_FRAUD_ENABLED=true` enables local, no-external-API checks in the configured group: messages linking to a Telegram-lookalike domain or asking for passwords, verification codes, private keys, or recovery phrases are deleted; shortened/punycode/IP links and financial solicitations are reported in the group for moderator review. Reposting the same link message by the same sender within 60 seconds deletes the repeat. This is a conservative heuristic, not a proof of fraud; it never bans users automatically and sends no text or IDs to third-party fraud services.
 - `:sources` lists the MIT-compatible open-source projects whose behavior and architecture inform this implementation. GPL projects are not copied directly.
 - `CAPTCHA_ENABLED=true` optionally enables an arithmetic CAPTCHA for new configured-group members. It is disabled by default; set `CAPTCHA_TTL_SECONDS` from 30 to 3600 to change the deadline.
 - `:dashboard` gives allowlisted operators an inline private-chat view of dedupe counts, warning records, flood strikes, and Gemini budget usage.
@@ -41,6 +42,7 @@ Moderation requires the bot to be a Telegram administrator. Each operator must b
 - Public moderation action announcements in the group and structured server logs; no external profile scraping.
 - Automated group actions are disabled by default. Enable only the needed features with `WELCOME_ENABLED`, `CAPTCHA_ENABLED`, `FLOOD_PROTECTION_ENABLED`, `DUPLICATE_DETECTION_ENABLED`, `AUTO_MUTE_ENABLED`, and `AUTO_BAN_ENABLED`; set each explicitly to `true`. AI message classification never performs bans or mutes.
 - Publicly editable welcome text, menu labels, and up to 50 static custom commands in `settings.json`.
+- Browser anti-fraud MVP for GitHub Pages: static `/antifraud` page, a 5-second activation delay, cold-start warm-up retries, browser telemetry, arithmetic or Cloudflare Turnstile CAPTCHA, salted cluster IDs, risk scoring, replay-safe verification, and a re-check screen for appeals.
 - Gemini and optional Gradio-compatible Hugging Face Space providers.
 - Webhook secret verification and a health endpoint for Cloud Run.
 
@@ -107,10 +109,10 @@ The public OpenAPI 3.1 specification is available at `GET /api/v1/openapi.json`,
 
 ## Deploy to Render Free
 
-Create a Render Web Service from this repository using the Node Dockerfile. Set `BOT_TOKEN`, `ADMIN_IDS`, `MODERATION_CHAT_ID`, and either `GEMINI_API_KEY` or `HF_SPACE_API_URL`. Set `RENDER_EXTERNAL_URL` to the service HTTPS URL (for example `https://your-service.onrender.com`) and Render will derive `https://your-service.onrender.com/telegram/webhook`.
+Create a Render Web Service from this repository using the Node Dockerfile. Set `BOT_TOKEN`, `ADMIN_IDS`, `MODERATION_CHAT_ID`, and either `GEMINI_API_KEY` or `HF_SPACE_API_URL`. Add the bot as an administrator in the channel's linked discussion group with **Delete messages** and **Restrict members** rights. Set `ANTI_FRAUD_ENABLED=true`, `DUPLICATE_DETECTION_ENABLED=true`, and `CAPTCHA_ENABLED=true` in Render to enable link screening, duplicate checks, and new-member challenges. Set `RENDER_EXTERNAL_URL` to the service HTTPS URL (for example `https://your-service.onrender.com`) and Render will derive `https://your-service.onrender.com/telegram/webhook`.
 Keep `FREE_MODE=true` and `GEMINI_DAILY_CAP` bounded to avoid unexpected paid usage. Telegram Bot API and the free AI/provider tiers remain sufficient for a small community bot; optional integrations stay off unless credentials are configured.
 
-Without an external or webhook URL, the bot starts a Telegram polling loop instead of a webhook. The free plan can sleep when idle, so polling or webhook restarts may miss updates briefly until the service becomes active again. State in `state.json` is ephemeral on ephemeral Render disks; use a persistent disk or external database for production warning history, flood strikes, and active games.
+Without an external or webhook URL, the bot starts a Telegram polling loop instead of a webhook. The free plan can sleep when idle, so moderation may be delayed while Telegram wakes the service or retries a webhook. Link-repeat tracking and CAPTCHA challenges are in memory and reset on restarts; state in `state.json` is ephemeral on ephemeral Render disks. This free-tier setup is best-effort, not a 24/7 real-time guarantee. Use a persistent disk or external database and an always-on plan for production-critical moderation history.
 
 To host the website separately, create a Render Static Site from this repository with Root Directory `community-site`, no build command, and Publish Directory `public`. It serves the rules at `/` and `/rules`, and statistics at `/stats`; the statistics page reads the bot's public aggregate API.
 
